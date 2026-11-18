@@ -196,12 +196,15 @@ window.PV = window.PV || {};
       const next = os[idx + 1];
       periods.push({ s: o.발령시작일, e: next ? addDays(next.발령시작일, -1) : 퇴직일, 사유: o.발령구분 });
     });
-    const md = (vacs || []).filter(v => isMatVac(v.종류) && v.시작일).map(v => ({ s: v.시작일, e: v.종료일 || v.시작일 }));
-    if (md.length) {
-      const s = md.reduce((a, x) => x.s < a ? x.s : a, md[0].s);
-      const e = md.reduce((a, x) => x.e > a ? x.e : a, md[0].e);
-      periods.push({ s, e: cmp(e, 퇴직일) > 0 ? 퇴직일 : e, 사유: '출산전후휴가' });
-    }
+    // 출산휴가는 이어진 구간끼리만 묶음 — 출산전/출산후 분리 사용 시 사이 근무기간은 정상급여(변동 아님)
+    const md = (vacs || []).filter(v => isMatVac(v.종류) && v.시작일).map(v => ({ s: v.시작일, e: v.종료일 || v.시작일 })).sort((a, b) => cmp(a.s, b.s));
+    const runs = [];
+    md.forEach(x => {
+      const r = runs[runs.length - 1];
+      if (r && cmp(x.s, addDays(r.e, 1)) <= 0) { if (cmp(x.e, r.e) > 0) r.e = x.e; }
+      else runs.push({ s: x.s, e: x.e });
+    });
+    runs.filter(r => cmp(r.s, 퇴직일) <= 0).forEach(r => periods.push({ s: r.s, e: cmp(r.e, 퇴직일) > 0 ? 퇴직일 : r.e, 사유: '출산전후휴가' }));
     return periods;
   }
   PV.pensionSuggestAvgEnd = function (orders, vacs, 퇴직일) {

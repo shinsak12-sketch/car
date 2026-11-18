@@ -166,44 +166,53 @@ window.PV = window.PV || {};
     return set;
   }
 
-  // 출산휴가 무급기간 {start,end} (유급 60/75일 이후). 분리 입력·기간형 자동 병합.
-  //  - 사건(event) 단위로 분리: 출산전후휴가(birth)와 유사산휴가(mis)는 별개 사건, 각자 유급 60/75일.
-  //    같은 종류라도 200일 넘게 떨어지면 다른 사건(다른 임신).
-  //  - 사건 내 단일 블록: 유급이 앞·무급이 뒤. 분리 블록(출산전+출산후): 앞 블록서 유급 소진 시
-  //    뒤 블록은 무급이 앞·유급이 뒤.
-  function maternityUnpaid(ctx, sabun) {
+  // 출산휴가 종류: pre=출산전휴가 / post=출산후휴가 / full=출산전후휴가(통합) / mis=유사산휴가
+  const matKind = t => /유사산/.test(t || '') ? 'mis' : /출산전후/.test(t || '') ? 'full' : /출산전/.test(t || '') ? 'pre' : /출산후/.test(t || '') ? 'post' : 'full';
+
+  // 출산휴가 사건(event) 목록 — 사건마다 실제 휴가일(정렬)과 유급 한도.
+  //  - 출산후휴가는 그 앞의 출산전휴가와 '무조건' 같은 출산(분리 사용 — 사이 공백 일수 무관).
+  //    출산후(또는 출산전후) 블록으로 마감된 뒤 새로 나오는 출산전휴가부터 다음 출산.
+  //  - 출산전후휴가(통합 유형)만 있는 경우: 200일 넘게 떨어지면 다른 출산으로 봄(안전장치).
+  //  - 유사산휴가는 출산과 별개 사건(200일 넘게 떨어지면 다른 사건).
+  //  - 유급 = 사건 내 실제 휴가일을 날짜순으로 센 최초 60일(다태아 75일), 무급 = 그 이후. 블록 사이 근무일은 세지 않음.
+  function maternityEvents(ctx, sabun) {
     const rows = (ctx.vacBy.get(sabun) || []).filter(v => isMatVac(v.휴가종류));
-    if (!rows.length) return null;
     const mo = ctx.overrides.maternity.get(sabun);
-    // 날짜별 {d, grp, 다태아, full} 수집. full = '출산전후휴가'(통합 유형) — 법정연장 대상 판별용.
+    if (!rows.length && !mo) return [];
     let entries = [];
-    if (mo) [...dateRange(mo.전시작, mo.전종료), ...dateRange(mo.후시작, mo.후종료)].forEach(d => entries.push({ d, grp: 'birth', da: mo.유형 === '다태아', full: false }));
-    else rows.forEach(v => {
-      const grp = /유사산/.test(v.휴가종류) ? 'mis' : 'birth', da = /다태아/.test(v.휴가종류), full = /출산전후/.test(v.휴가종류);
+    if (mo) {
+      dateRange(mo.전시작, mo.전종료).forEach(d => entries.push({ d, grp: 'birth', kind: 'pre', da: mo.유형 === '다태아' }));
+      dateRange(mo.후시작, mo.후종료).forEach(d => entries.push({ d, grp: 'birth', kind: 'post', da: mo.유형 === '다태아' }));
+    } else rows.forEach(v => {
+      const kind = matKind(v.휴가종류), grp = kind === 'mis' ? 'mis' : 'birth', da = /다태아/.test(v.휴가종류);
       const ds = (v.시작일 && v.종료일 && v.종료일 > v.시작일) ? dateRange(v.시작일, v.종료일) : (v.시작일 ? [v.시작일] : []);
-      ds.forEach(d => entries.push({ d, grp, da, full }));
+      ds.forEach(d => entries.push({ d, grp, kind, da }));
     });
-    if (!entries.length) return null;
+    if (!entries.length) return [];
     const seen = new Set();
     entries = entries.filter(e => { if (seen.has(e.d)) return false; seen.add(e.d); return true; }).sort((a, b) => cmp(a.d, b.d));
-    // 사건 분리(그룹 다름 or 200일 초과 간격)
-    const events = []; let ev = [entries[0]];
+    const groups = []; let ev = [entries[0]];
     for (let i = 1; i < entries.length; i++) {
-      if (entries[i].grp !== entries[i - 1].grp || daysBetween(entries[i - 1].d, entries[i].d) > 200) { events.push(ev); ev = [entries[i]]; }
-      else ev.push(entries[i]);
+      const p = entries[i - 1], c = entries[i], gap = daysBetween(p.d, c.d);
+      const closed = ev.some(x => x.kind === 'post' || x.kind === 'full');   // 출산후/출산전후로 이미 출산이 진행됨
+      let split;
+      if (c.grp !== p.grp) split = true;
+      else if (c.grp === 'mis') split = gap > 200;
+      else if (c.kind === 'pre') split = closed;                               // 출산 마감 후 새 출산전 = 다음 출산
+      else if (c.kind === 'full') split = closed && (ev.some(x => x.kind === 'post') || gap > 200);
+      else split = false;                                                       // 출산후 = 앞 출산전과 같은 출산
+      if (split) { groups.push(ev); ev = [c]; } else ev.push(c);
     }
-    events.push(ev);
-    // 유급이 앞(최초 60/75일), 무급이 마지막(시간순). 출산전+출산후로 나뉘어도 시간순으로 이어서 계산.
-    const unpaidDates = []; let matEnd = null;
-    for (const evt of events) {
+    groups.push(ev);
+    return groups.map(evt => {
       const da = evt.some(x => x.da);
       const limit = da ? (C().출산_다태아_유급일 || 75) : (C().출산_단태아_유급일 || 60);
       let dts = evt.map(x => x.d);                  // 정렬됨
       // 출산전후휴가(birth)는 법정기간(단태아 90 / 다태아 120일) 연속. 휴가 기록이 짧게 끊겨도
       //  법정일수까지 연장해 유급(60/75) 초과분을 무급으로 반영(예: 오다혜 — 12월까지만 기록, 1월분 무급 누락).
-      //  단, ①담당자 수기입력(override) 있으면 그대로 ②블록 사이 공백이 있으면(출산전+출산후 분리 특수케이스) 연장 안 함.
-      // 법정연장은 '출산전후휴가'(통합 유형)에만 — '출산전휴가'·'출산후휴가'(분리 부분)나 배우자출산은 제외.
-      if (evt[0].grp === 'birth' && !mo && evt.every(x => x.full)) {
+      //  단, ①담당자 수기입력(override) 있으면 그대로 ②블록 사이 공백이 있으면 연장 안 함.
+      // 법정연장은 '출산전후휴가'(통합 유형)에만 — '출산전휴가'·'출산후휴가'(분리 사용)나 배우자출산은 제외.
+      if (evt[0].grp === 'birth' && !mo && evt.every(x => x.kind === 'full')) {
         let contiguous = true;
         for (let i = 1; i < dts.length; i++) { if (daysBetween(dts[i - 1], dts[i]) > 1) { contiguous = false; break; } }
         if (contiguous) {
@@ -216,24 +225,34 @@ window.PV = window.PV || {};
           if (cmp(legalEnd, recEnd) > 0) dts = dateRange(dts[0], legalEnd);
         }
       }
-      if (dts.length <= limit) continue;           // 사건 전체가 유급
-      unpaidDates.push(...dts.slice(limit));       // 유급 앞 limit일, 무급은 나머지(마지막)
-      const e = dts[dts.length - 1]; if (!matEnd || e > matEnd) matEnd = e;
-    }
-    if (!unpaidDates.length) return null;
-    unpaidDates.sort();
-    return { start: unpaidDates[0], end: unpaidDates[unpaidDates.length - 1], matEnd };
+      return { grp: evt[0].grp, da, limit, dts };
+    });
   }
 
-  // 다태아 출산전후휴가 시작일(있으면). 다태아=유급 75일(단태아 60일)이라
-  //  대장이 단태아 60일 기준으로 지급되면 경계월(60~75일차)에서 과소지급 발생 → 알림용.
-  function matTwinStart(ctx, sabun) {
-    const mo = ctx.overrides.maternity.get(sabun);
-    if (mo && mo.유형 === '다태아') return mo.전시작 || mo.후시작 || null;
-    const rows = (ctx.vacBy.get(sabun) || []).filter(v => isMatVac(v.휴가종류) && /다태아/.test(v.휴가종류) && !/유사산/.test(v.휴가종류));
-    if (!rows.length) return null;
-    let s = null; rows.forEach(v => { if (v.시작일 && (!s || v.시작일 < s)) s = v.시작일; });
-    return s;
+  // 출산휴가 무급기간 — 사건별 유급 60/75일(실제 휴가일 기준) 이후.
+  //  ranges = 끊김 없는 무급 구간 목록(출산마다 따로, 사이 근무일은 무급 아님). start/end = 전체 첫날~끝날(표시용).
+  function maternityUnpaid(ctx, sabun) {
+    const ranges = []; let matEnd = null;
+    for (const e of maternityEvents(ctx, sabun)) {
+      if (e.dts.length <= e.limit) continue;           // 사건 전체가 유급
+      e.dts.slice(e.limit).forEach(d => {               // 유급 앞 limit일, 무급은 나머지 — 연속 구간으로 묶음
+        const r = ranges[ranges.length - 1];
+        if (r && daysBetween(r.end, d) === 1) r.end = d; else ranges.push({ start: d, end: d });
+      });
+      const last = e.dts[e.dts.length - 1]; if (!matEnd || last > matEnd) matEnd = last;
+    }
+    if (!ranges.length) return null;
+    ranges.sort((a, b) => cmp(a.start, b.start));
+    return { start: ranges[0].start, end: ranges[ranges.length - 1].end, matEnd, ranges };
+  }
+
+  // 다태아 출산휴가 유급 경계(알림용). 다태아=유급 75일(단태아 60일)이라 대장이 60일 기준으로
+  //  끊으면 61~75번째 휴가일에서 과소지급 → 그 구간. 분리 사용도 실제 휴가일 순번으로 셈(근무일 제외).
+  function matTwinBounds(ctx, sabun) {
+    const tw = maternityEvents(ctx, sabun).filter(e => e.grp === 'birth' && e.da).pop();
+    if (!tw || !tw.dts.length) return null;
+    const nth = n => tw.dts[n - 1] || addDays(tw.dts[tw.dts.length - 1], n - tw.dts.length);   // n번째 휴가일(기록 없으면 마지막 이후 달력 연장)
+    return { start: tw.dts[0], d61: nth((C().출산_단태아_유급일 || 60) + 1), d75: nth(C().출산_다태아_유급일 || 75) };
   }
 
   // ---------- 월 세그먼트(일할) ----------
@@ -251,12 +270,12 @@ window.PV = window.PV || {};
     // 출산휴가 무급기간을 '무급 세그먼트'로 편입 (휴직 발령과 동일 취급 → 지급일 커트라인/소급 정확).
     //  복귀 예정일이 지급일 이후면 그 달의 재계산/후단(담당자 판단)으로 처리 — 별도 특례 없음.
     const mu = maternityUnpaid(ctx, sabun);
-    if (mu) {
+    if (mu) mu.ranges.forEach(rg => {   // 출산마다(무급 구간마다) 따로 — 출산 사이 근무기간은 정상
       orders = orders.concat([
-        { 발령구분: '출산휴가(무급)', 발령시작일: mu.start, _pt: 'unpaid', _pseudo: true },
-        { 발령구분: '출산휴가 복귀', 발령시작일: addDay(mu.end), _pt: 'normal', _pseudo: true },
+        { 발령구분: '출산휴가(무급)', 발령시작일: rg.start, _pt: 'unpaid', _pseudo: true },
+        { 발령구분: '출산휴가 복귀', 발령시작일: addDay(rg.end), _pt: 'normal', _pseudo: true },
       ]);
-    }
+    });
     const PT = o => o._pt || payTypeOf(o.발령구분);
     // 같은 날 충돌 시 '더 제한적인(낮은 지급) 상태'가 이기도록 정렬(날짜 asc, 지급순위 desc → 무급이 뒤).
     // 무급휴직 = 정상복귀·복직보다 우선(출산무급/육아휴직이 같은 날 복직/복귀를 이긴다).
@@ -475,9 +494,8 @@ window.PV = window.PV || {};
       trace.발령 = (ctx.ordersBy.get(sabun) || []).map(o => ({ 구분: o.발령구분, 시작일: o.발령시작일, 퇴직일: o.퇴직일 || '' }));
       trace.휴가 = (ctx.vacBy.get(sabun) || []).map(v => ({ 종류: v.휴가종류, 시작일: v.시작일, 종료일: v.종료일, 일수: v.휴가일수 }));
       const _mu = maternityUnpaid(ctx, sabun);
-      trace.matUnpaid = _mu ? { start: _mu.start, end: _mu.end } : null; // 출산/유사산 무급 구간
-      const _tw = matTwinStart(ctx, sabun); // 다태아 유급 경계 — 단태아 유급일과 차이나는 구간
-      trace.matTwin = _tw ? { start: _tw, d61: addDays(_tw, C().출산_단태아_유급일 || 60), d75: addDays(_tw, (C().출산_다태아_유급일 || 75) - 1) } : null;
+      trace.matUnpaid = _mu ? { start: _mu.start, end: _mu.end, ranges: _mu.ranges } : null; // 출산/유사산 무급 구간(출산별)
+      trace.matTwin = matTwinBounds(ctx, sabun); // 다태아 유급 경계 — 단태아 유급일과 차이나는 구간(실제 휴가일 순번)
     }
     return { retired: false, pay, real, paidUnits, is14: applied14, segments: seg.segments, uvac, peakApplied, minTopup, minStd, minAnnualCmp, minShortHrs, minShortWorker: isShortWorker, minShortUnknown };
   }

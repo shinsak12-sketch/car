@@ -734,7 +734,7 @@ ${duty}
         return '';
       };
       if (d.발령 && d.발령.length) { L.push(''); L.push('[백데이터·발령]  (★=이번달 반영)'); d.발령.forEach(o => L.push('  ' + (o.aff ? '★ ' : '  ') + (o.시작일 || '') + ' ' + (o.구분 || '') + (o.퇴직일 ? ' (퇴직일 ' + o.퇴직일 + ')' : ''))); }
-      if (d.휴가 && d.휴가.length) { L.push(''); L.push('[백데이터·휴가]' + (mu ? ` (출산/유사산 무급 ${mu.start}~${mu.end})` : '') + '  (★=이번달 반영)'); d.휴가.forEach(v => L.push('  ' + (v.aff ? '★ ' : '  ') + (v.시작일 || '') + (v.종료일 && v.종료일 !== v.시작일 ? '~' + v.종료일 : '') + ' ' + (v.종류 || '') + ' ' + (v.일수 || '') + '일' + (v.tag ? ' [' + v.tag + ']' : '') + impTxt(v))); }
+      if (d.휴가 && d.휴가.length) { L.push(''); L.push('[백데이터·휴가]' + (mu ? ` (출산/유사산 무급 ${(mu.ranges || [mu]).map(r => r.start + '~' + r.end).join(', ')})` : '') + '  (★=이번달 반영)'); d.휴가.forEach(v => L.push('  ' + (v.aff ? '★ ' : '  ') + (v.시작일 || '') + (v.종료일 && v.종료일 !== v.시작일 ? '~' + v.종료일 : '') + ' ' + (v.종류 || '') + ' ' + (v.일수 || '') + '일' + (v.tag ? ' [' + v.tag + ']' : '') + impTxt(v))); }
       return L.join('\n');
     }
     function dl(name, text) { const b = new Blob([text], { type: 'text/plain;charset=utf-8' }); const a = doc.createElement('a'); a.href = URL.createObjectURL(b); a.download = name; doc.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1500); }
@@ -862,7 +862,7 @@ ${duty}
         return '';
       };
       const affWrap = (html, aff) => aff ? '<span style="font-weight:800;text-decoration:underline;text-decoration-color:var(--br);text-underline-offset:2px">' + html + '</span>' : html;
-      const matLegend = mu ? '<span style="font-size:11px;color:var(--tx3)"> · 출산/유사산 무급 ' + mu.start + '~' + mu.end + '</span>' : '';
+      const matLegend = mu ? '<span style="font-size:11px;color:var(--tx3)"> · 출산/유사산 무급 ' + (mu.ranges || [mu]).map(r => r.start + '~' + r.end).join(', ') + '</span>' : '';
       const balH = ((d.발령 && d.발령.length) || (d.휴가 && d.휴가.length)) ? '<div class="dsub">고려한 백데이터 (발령·휴가)' + matLegend + ' <span style="font-size:11px;color:var(--br);font-weight:700">— 밑줄=이번달 반영</span></div><div class="dback">'
         + (d.발령 || []).map(o => affWrap('📋 ' + (o.시작일 || '') + ' ' + (o.구분 || '') + (o.퇴직일 ? ' (퇴직일 ' + o.퇴직일 + ')' : ''), o.aff)).join('<br>')
         + ((d.발령 && d.발령.length && d.휴가 && d.휴가.length) ? '<br>' : '')
@@ -1038,6 +1038,7 @@ ${duty}
     const isUnpaidVac = k => /무급휴가|가족돌봄|보건|생리/.test(k || '');
     const isMat = k => /출산|유사산/.test(k || '') && !/배우자/.test(k || '');
     const mu = t.matUnpaid;
+    const muRanges = mu ? (mu.ranges || [{ start: mu.start, end: mu.end }]) : [];   // 출산별 무급 구간
     let fullG = (t.dutyFlat || 0) + (t.is14 ? 500000 : 0);
     Object.values(연봉).forEach(v => fullG += (+v || 0) / 12);
     const dayRate = Math.round(fullG / 30);
@@ -1046,8 +1047,8 @@ ${duty}
       const k = v.종류 || '', s = v.시작일 || '', e = v.종료일 || s, sm = s.slice(0, 7);
       let tag = '유급', aff = false, impact = '', amt = 0;
       if (isMat(k)) {
-        const unpaidDay = mu && s >= mu.start && s <= mu.end;
-        tag = mu && unpaidDay ? '무급' : (mu && s <= mu.end && e >= mu.start ? '혼재' : '유급');
+        const unpaidDay = muRanges.some(r => s >= r.start && s <= r.end);
+        tag = unpaidDay ? '무급' : (muRanges.some(r => s <= r.end && e >= r.start) ? '혼재' : '유급');
         if (sm === ym && unpaidDay) aff = true;   // 당월 무급일만 강조(일할 감소). 금액표기 없음(감액 아님).
       } else if (isUnpaidVac(k)) {
         tag = '무급';
