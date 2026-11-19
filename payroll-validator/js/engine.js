@@ -255,6 +255,53 @@ window.PV = window.PV || {};
     return { start: tw.dts[0], d61: nth((C().출산_단태아_유급일 || 60) + 1), d75: nth(C().출산_다태아_유급일 || 75) };
   }
 
+  // 육아기단축 중(단축종료 발령 없이) 출산·유사산휴가 → 휴가 시작일부터 '본연봉' 정상 지급.
+  //  (산휴 유급은 본연봉 기준. 산휴 이후에도 단축종료가 없으면 본연봉 정상근무 — 육아휴직·복직 등 발령은 그대로 따름)
+  //  본연봉은 두 방식을 모두 구해 비교:
+  //   ① 단축 직전 연봉(단축 시작일 전 마지막 연봉)  ② 산휴 시작 시점 단축연봉 ÷ (단축시간/40)
+  //   일치(항목별 3천원 이내) → ①(실제 등록값) / 불일치 → ②(단축 중 4·1 인상분 반영) + 확인 경고
+  //   단축시간을 모르면 ①, 단축 직전 연봉이 없으면 ②.
+  const SM_TOL = 3000;
+  function shortMatInfo(ctx, sabun) {
+    if (!ctx._smCache) ctx._smCache = new Map();
+    if (ctx._smCache.has(sabun)) return ctx._smCache.get(sabun);
+    let out = null;
+    const states = (ctx.ordersBy.get(sabun) || []).filter(o => o.발령시작일 && /복직|휴직|단축|퇴직/.test(o.발령구분 || ''));
+    const list = ctx.salaryBy.get(sabun) || [];
+    for (const e of maternityEvents(ctx, sabun)) {
+      const ms = e.dts[0]; if (!ms) continue;
+      const prior = states.filter(o => cmp(o.발령시작일, ms) <= 0);
+      if (!prior.length) continue;
+      const lastDate = prior[prior.length - 1].발령시작일;
+      const sameDay = prior.filter(o => o.발령시작일 === lastDate);
+      if (sameDay.some(o => payTypeOf(o.발령구분) !== 'short')) continue;   // 휴가 시작 시점에 단축 상태가 아님
+      const shortOrd = sameDay[sameDay.length - 1], shortStart = shortOrd.발령시작일;
+      const shortRecs = list.filter(c => c.연봉일자 && cmp(c.연봉일자, shortStart) >= 0 && cmp(c.연봉일자, ms) <= 0);
+      if (!shortRecs.length) continue;                                       // 단축연봉 미등록 → 바꿀 연봉 없음
+      const shortC = shortRecs[shortRecs.length - 1];
+      const before = list.filter(c => c.연봉일자 && cmp(c.연봉일자, shortStart) < 0).pop() || null;
+      const mt = (shortOrd.발령구분 || '').match(/(\d{1,2})\s*$/), nn = mt ? +mt[1] : 0;
+      let conv = null;
+      if (nn > 0 && nn < 40) { const items = {}; Object.keys(ITEMMAP).forEach(k => { items[k] = Math.round((shortC.items[k] || 0) * 40 / nn); }); conv = { 연봉일자: shortC.연봉일자, items, _conv: true }; }
+      const tot = c => c ? Object.keys(ITEMMAP).reduce((a, k) => a + (c.items[k] || 0), 0) : 0;
+      let 본, status;
+      if (before && conv) {
+        const match = Object.keys(ITEMMAP).every(k => Math.abs((before.items[k] || 0) - (conv.items[k] || 0)) <= SM_TOL);
+        본 = match ? before : conv; status = match ? 'match' : 'mismatch';
+      } else if (before) { 본 = before; status = 'noNN'; }
+      else if (conv) { 본 = conv; status = 'noPrior'; }
+      else continue;
+      out = { matStart: ms, shortStart, nn, shortRecs: new Set(shortRecs), 본, status, beforeTotal: tot(before), convTotal: tot(conv) };
+    }
+    ctx._smCache.set(sabun, out);
+    return out;
+  }
+  // 지급에 쓸 연봉: 단축 중 산휴 시작일 이후 정상(유급) 구간에서 단축연봉이 잡히면 본연봉으로 대체.
+  function payContract(ctx, sabun, dateISO, c) {
+    const sm = shortMatInfo(ctx, sabun);
+    return (sm && c && cmp(dateISO, sm.matStart) >= 0 && sm.shortRecs.has(c)) ? sm.본 : c;
+  }
+
   // ---------- 월 세그먼트(일할) ----------
   // absorb: 나머지(월 30일 압축분)를 어느 구간이 흡수하나.
   //  'front'(기본) = 마지막 구간이 흡수(30−앞단, 뒷구간 일수↓) / 'rear' = 첫 구간이 흡수(30−뒷단, 앞구간 일수↓)
@@ -270,6 +317,8 @@ window.PV = window.PV || {};
     // 출산휴가 무급기간을 '무급 세그먼트'로 편입 (휴직 발령과 동일 취급 → 지급일 커트라인/소급 정확).
     //  복귀 예정일이 지급일 이후면 그 달의 재계산/후단(담당자 판단)으로 처리 — 별도 특례 없음.
     const mu = maternityUnpaid(ctx, sabun);
+    const smi = shortMatInfo(ctx, sabun);   // 육아기단축 중 산휴 → 휴가 시작일부터 정상(본연봉)
+    if (smi) orders = orders.concat([{ 발령구분: '출산휴가(본연봉)', 발령시작일: smi.matStart, _pt: 'normal', _pseudo: true }]);
     if (mu) mu.ranges.forEach(rg => {   // 출산마다(무급 구간마다) 따로 — 출산 사이 근무기간은 정상
       orders = orders.concat([
         { 발령구분: '출산휴가(무급)', 발령시작일: rg.start, _pt: 'unpaid', _pseudo: true },
@@ -305,7 +354,7 @@ window.PV = window.PV || {};
     const retOrder = orders.find(o => PT(o) === 'retire');
     if (retOrder && cmp(retOrder.발령시작일 || '', monthStart) <= 0) return { retired: true };
     if (baseType === 'retire') return { retired: true };
-    const baseContract = effContract(ctx, sabun, monthStart);
+    const baseContract = baseType === 'short' ? effContract(ctx, sabun, monthStart) : payContract(ctx, sabun, monthStart, effContract(ctx, sabun, monthStart));
 
     // 지급일 커트라인. 단, 출산휴가 종료 직후 이어지는 휴직(육아 등)은 지급일 이후라도 이번달에 반영
     // (출산휴가 유급은 휴가 종료일까지만 → 이후 휴직이 유급구간을 여기서 잘라줌).
@@ -329,7 +378,7 @@ window.PV = window.PV || {};
         contract = contract || effContract(ctx, sabun, o.발령시작일);
       } else {
         // 구간 시작일 기준 유효계약 (발령기간=연봉기간 일치, 단축종료 후 복원연봉 사용)
-        contract = effContract(ctx, sabun, segStartISO);
+        contract = payContract(ctx, sabun, segStartISO, effContract(ctx, sabun, segStartISO));
       }
       segs.push({ startDay, payType: pt, contract, gubun: o.발령구분, pseudo: !!o._pseudo });
     }
@@ -457,7 +506,7 @@ window.PV = window.PV || {};
     const minStd = minShortUnknown ? 0 : minAnnual(y) * (minShortHrs ? minShortHrs / 40 : 1);
     let minTopup = 0, minAnnualCmp = 0;
     {
-      const ec = effContract(ctx, sabun, monthEnd);
+      const ec = payContract(ctx, sabun, monthEnd, effContract(ctx, sabun, monthEnd));
       if (ec) for (const srcK of Object.keys(ITEMMAP)) minAnnualCmp += (ec.items[srcK] || 0); // 고정역량가급 제외(연봉내역엔 없음)
       if (minStd > 0 && minAnnualCmp > 0 && minAnnualCmp < minStd) { minTopup = (minStd - minAnnualCmp) / 12; real['성과급'] += minTopup / 30 * paidUnits; }
     }
@@ -471,7 +520,8 @@ window.PV = window.PV || {};
     if (uvac > 0) {
       // 감액/추가지급 지급은 이번달이지만 금액계산은 '발생한 달(전월)'의 연봉으로. (4.1자 연봉인상 반영)
       const pm = prevMonth(y, m);
-      const ec = effContract(ctx, sabun, iso(pm.y, pm.m, dim(pm.y, pm.m)));
+      const pmEnd = iso(pm.y, pm.m, dim(pm.y, pm.m));
+      const ec = payContract(ctx, sabun, pmEnd, effContract(ctx, sabun, pmEnd));
       let fullGross = flat + (applied14 ? (C().특례_14명_금액 || 500000) : 0);
       if (ec) for (const srcK of Object.keys(ITEMMAP)) fullGross += (ec.items[srcK] || 0) / 12;
       // 1일 급여를 십원 절하한 뒤 일수를 곱한다(대장 방식). (일당절하 × 일수)
@@ -482,7 +532,7 @@ window.PV = window.PV || {};
 
     const peakApplied = roster && (roster.피크적용 || '').includes('적용') && roster.피크예상일 && P(roster.피크예상일).m === m && y >= P(roster.피크예상일).y;
     if (trace) {
-      const ec = effContract(ctx, sabun, monthEnd) || { items: {} };
+      const ec = payContract(ctx, sabun, monthEnd, effContract(ctx, sabun, monthEnd)) || { items: {} };
       trace.연봉일자 = ec.연봉일자; trace.연봉 = Object.assign({}, ec.items);
       trace.month = m; trace.year = y; trace.quarterMonth = isQuarterMonth(m);
       trace.segments = seg.segments.map(s => ({ label: s.gubun || PT_LABEL[s.payType], days: s.days, payType: s.payType }));
@@ -497,7 +547,10 @@ window.PV = window.PV || {};
       trace.matUnpaid = _mu ? { start: _mu.start, end: _mu.end, ranges: _mu.ranges } : null; // 출산/유사산 무급 구간(출산별)
       trace.matTwin = matTwinBounds(ctx, sabun); // 다태아 유급 경계 — 단태아 유급일과 차이나는 구간(실제 휴가일 순번)
     }
-    return { retired: false, pay, real, paidUnits, is14: applied14, segments: seg.segments, uvac, peakApplied, minTopup, minStd, minAnnualCmp, minShortHrs, minShortWorker: isShortWorker, minShortUnknown };
+    // 이번달 유급 구간에 '단축 중 산휴 본연봉'이 쓰였으면 안내(불일치·미확인은 경고)
+    const smi = shortMatInfo(ctx, sabun);
+    const smApplied = !!(smi && seg.segments.some(s => s.contract === smi.본 && (s.days || 0) > 0 && s.payType === 'normal'));
+    return { retired: false, pay, real, paidUnits, is14: applied14, segments: seg.segments, uvac, peakApplied, minTopup, minStd, minAnnualCmp, minShortHrs, minShortWorker: isShortWorker, minShortUnknown, sm: smApplied ? smi : null };
   }
 
   // 누적 소급: 전월 이전의 (실제−기지급) 차액을 급여 나오는 달에 정산.
@@ -633,6 +686,13 @@ window.PV = window.PV || {};
     if (segNote) notes.unshift('일할 · ' + base.segments.map(s => `${s.gubun || PT_LABEL[s.payType]} ${s.days}일`).join(' → '));
     if (base.uvac > 0) notes.push(`전월 무급휴가 ${base.uvac}일 공제`);
     if (base.peakApplied) notes.push('임금피크 해당월');
+    if (base.sm) {
+      const sm = base.sm, f = n => Math.round(n).toLocaleString(), h = sm.nn ? `단축${sm.nn}` : '단축';
+      if (sm.status === 'match') notes.push(`육아기단축 중 출산휴가 → 본연봉 적용 (단축 직전 연봉 ${f(sm.beforeTotal)} = ${h} 연봉 시간환산 일치)`);
+      else if (sm.status === 'mismatch') notes.push(`⚠육아기단축 중 출산휴가 본연봉 불일치 — 단축 직전 연봉 ${f(sm.beforeTotal)} vs ${h} 연봉 시간환산 ${f(sm.convTotal)} → 환산값 적용, 확인 필요`);
+      else if (sm.status === 'noNN') notes.push(`⚠육아기단축 중 출산휴가 → 단축 직전 연봉 ${f(sm.beforeTotal)} 적용 (단축시간 미확인으로 환산 비교 못함)`);
+      else notes.push(`⚠육아기단축 중 출산휴가 → ${h} 연봉 시간환산 ${f(sm.convTotal)} 적용 (단축 직전 연봉 없음)`);
+    }
     if (base.minTopup > 0) { notes.push(`⚠최저임금 보전 (연봉 ${base.minAnnualCmp.toLocaleString()} < 최저 ${Math.round(base.minStd).toLocaleString()}${base.minShortHrs ? ' ·단축' + base.minShortHrs : ''}, 성과급+월 ${Math.round(base.minTopup).toLocaleString()})`); }
     else if (base.minShortUnknown && base.minAnnualCmp > 0 && base.minAnnualCmp < minAnnual(y)) { notes.push('육아기단축근무자 — 최저보전 생략 (단축시간 미확인, 발령에 육아기단축근로NN 없음)'); }
     trace.finalPay = Object.assign({}, pay);
@@ -797,6 +857,8 @@ window.PV = window.PV || {};
 
     rows.sort((a, b) => (a.status === b.status ? 0 : a.status === 'bad' ? -1 : 1));
     const twinRows = rows.filter(r => r.matTwin);
+    const smRows = rows.filter(r => (r.notes || []).some(n => /본연봉 불일치|단축시간 미확인으로 환산|단축 직전 연봉 없음/.test(n)));
+    if (smRows.length) alerts.push({ level: 'warn', title: `육아기단축 중 출산휴가 본연봉 확인 ${smRows.length}명`, desc: '산휴 유급은 본연봉 기준. 단축 직전 연봉과 단축연봉 시간환산이 다르거나 비교할 수 없어 확인이 필요합니다: ' + smRows.map(r => r.성명 || r.사번).join(', ') });
     if (twinRows.length) alerts.push({ level: 'warn', title: `다태아 출산휴가 유급기간 확인 ${twinRows.length}명`, desc: '다태아는 법정 유급 75일(단태아 60일). 대장이 60일 기준으로 지급돼 과소지급됐는지 확인: ' + twinRows.map(r => r.성명 || r.사번).join(', ') });
     if (badCnt) alerts.push({ level: 'bad', title: `불일치 ${badCnt}명`, desc: '계산값과 급여대장이 다른 인원입니다.' });
     if (!badCnt && rows.length) alerts.push({ level: 'ok', title: '전원 완전일치', desc: `${rows.length}명 전원 일치` });
