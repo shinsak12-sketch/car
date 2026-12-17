@@ -2,6 +2,7 @@
    app.js — UI 오케스트레이션
    입력 → [급여계산](검색기 새 창) → 급여대장 → [검증](새 창) → [최종저장]
    ============================================================ */
+window.PV_BUILD = window.PV_BUILD || {}; window.PV_BUILD['app'] = '2026-12-17';   // ★ 버전 — 파일 섞임 감지용(배포 시 일괄 갱신)
 (function (PV) {
   'use strict';
   const $ = s => document.querySelector(s);
@@ -34,6 +35,19 @@
     $('#toasts').appendChild(t);
     setTimeout(() => { t.style.opacity = '0'; t.style.transform = 'translateY(10px)'; setTimeout(() => t.remove(), 300); }, 3000);
   }
+
+  /* ---------- 버전 표시 · 파일 섞임 감지 ----------
+     각 js 파일 맨 위 PV_BUILD 날짜가 모두 같아야 정상. 옛 파일이 섞였거나(덮어쓰기 누락·다른 폴더)
+     브라우저가 옛 파일을 쓰면 빨간 경고. 옛 파일엔 PV_BUILD가 없어 '없음'으로 잡힘. */
+  (function () {
+    const B = window.PV_BUILD || {}, want = B.app, files = ['recognize', 'config', 'engine', 'pension', 'app'];
+    const bad = files.filter(f => B[f] !== want);
+    const v = $('#pv-ver'); if (!v) return;
+    if (!bad.length) { v.textContent = '· v' + want; v.style.cssText = 'opacity:.75'; return; }
+    v.textContent = '· ⚠ 파일 버전 섞임'; v.style.cssText = 'color:#fff;background:var(--bad,#d33);padding:1px 6px;border-radius:6px;font-weight:800';
+    v.title = '기준 v' + want + ' · 다른 파일: ' + bad.map(f => f + '.js=' + (B[f] || '옛 버전')).join(', ') + ' → zip을 새 폴더에 통째로 풀고 그 폴더의 index.html을 여세요';
+    setTimeout(() => toast('⚠ 프로그램 파일 버전이 섞여 있습니다 (' + bad.map(f => f + '.js').join(', ') + ') — zip을 새 폴더에 통째로 풀어 다시 여세요', 'bad'), 300);
+  })();
 
   /* ---------- period ---------- */
   (function () {
