@@ -18,4 +18,4 @@
 .vercel
 
 # build artifact (delivered via chat, not versioned)
-payroll-validator.zip
+payroll-validator*.zip
