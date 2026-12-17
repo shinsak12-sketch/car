@@ -2,7 +2,7 @@
    app.js — UI 오케스트레이션
    입력 → [급여계산](검색기 새 창) → 급여대장 → [검증](새 창) → [최종저장]
    ============================================================ */
-window.PV_BUILD = window.PV_BUILD || {}; window.PV_BUILD['app'] = '2026-12-17';   // ★ 버전 — 파일 섞임 감지용(배포 시 일괄 갱신)
+window.PV_BUILD = window.PV_BUILD || {}; window.PV_BUILD['app'] = '2026-12-17.2';   // ★ 버전 — 파일 섞임 감지용(배포 시 일괄 갱신)
 (function (PV) {
   'use strict';
   const $ = s => document.querySelector(s);

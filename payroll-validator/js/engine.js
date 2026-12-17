@@ -5,7 +5,7 @@
    - 임금피크·육아기단축 연봉누락 차단 / 성과가급 분기(1·4·7·10)
    - 직책수당(고정역량가급) / 14명 특례 / 징계 / 무급휴가 감액(절하)
    ============================================================ */
-window.PV_BUILD = window.PV_BUILD || {}; window.PV_BUILD['engine'] = '2026-12-17';   // ★ 버전 — 파일 섞임 감지용(배포 시 일괄 갱신)
+window.PV_BUILD = window.PV_BUILD || {}; window.PV_BUILD['engine'] = '2026-12-17.2';   // ★ 버전 — 파일 섞임 감지용(배포 시 일괄 갱신)
 window.PV = window.PV || {};
 (function (PV) {
   'use strict';
@@ -616,7 +616,7 @@ window.PV = window.PV || {};
     //  (전월에 후단처리했으면 후단으로 재계산해야 유령 소급이 안 생김. 예: 한지혜 전월 30−후단)
     const ledMatch = a => SOGEUP_ITEMS.every(k => Math.round(a.pay[k] || 0) === Math.round(paid[k] || 0));
     // 담당자 수기 선택(앞/뒤) 최우선 → 전월 처리방식 → 자동감지
-    const manual = (Y === ctx.prevY && M === ctx.prevM) ? (ctx.sogeupAbsorb && ctx.sogeupAbsorb.get(sabun)) : null;   // 수기 앞/뒤 선택은 전월분에만
+    const manual = ctx.sogeupAbsorb && ctx.sogeupAbsorb.get(sabun);   // 담당자 수기 앞/뒤 선택 — 이월된 이전 달에도 동일 적용
     let absorb = (manual === 'front' || manual === 'rear') ? manual
       : (res && res.processedMode === 'rear') ? 'rear' : (res && res.processedMode) ? 'front' : null;
     let correct;
@@ -637,7 +637,9 @@ window.PV = window.PV || {};
       const cr = correct.real[k] || 0, pr = (paidCut.real && paidCut.real[k]) || 0, led = Math.round(paid[k] || 0);
       // 전월 대장이 as-paid(단축만근 등)와 일치하면 raw 차액(정답−as-paid)을 한 번만 절상 → 이중 반올림 오차(10원) 제거.
       //  대장이 as-paid와 다르면(담당자가 이미 다르게 처리/오류) 대장 기준으로 차액 산출.
-      const d = (ceilU(pr) === led) ? ceilU(cr - pr) : (ceilU(cr) - led);
+      //  공제(−)는 공제액 크기를 십원 절상(대장 방식: 예 김기홍 6일 822,033.3 → −822,040).
+      const raw = cr - pr;
+      const d = (ceilU(pr) === led) ? (raw < 0 ? -ceilU(-raw) : ceilU(raw)) : (ceilU(cr) - led);
       cor[k] = ceilU(cr); pd[k] = led; if (d) { carry[k] = d; sum += d; }
     });
     return { carry, correct: cor, paid: pd, sum, absorb, paidSum };
