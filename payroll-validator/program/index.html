@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>급여검증 프로그램</title>
+<link rel="stylesheet" href="css/base.css?v=2.0.0">
+<link rel="stylesheet" href="css/shell.css?v=2.0.0">
+</head>
+<body class="covered">
+
+<!-- ================= 제목줄 ================= -->
+<header class="titlebar">
+  <span class="tmark" id="tobMark"></span>
+  <div class="tapp">급여검증 프로그램 <small id="appVer"></small><span id="pv-ver" title="프로그램 버전 — 파일 버전이 섞이면 빨갛게 경고"></span></div>
+  <button type="button" class="tc month" id="monthBtn" title="작업월 고르기 (storage 연도 › 월 폴더)">작업월</button>
+  <span class="tc path" id="pathChip" title="연결한 storage 폴더 · 지금 읽는 월 폴더"></span>
+  <span class="sp"></span>
+  <span class="tc save" id="saveInd" title="storage/data 에 자동 저장"></span>
+  <button type="button" class="tib" id="bellBtn" title="알림 (자료 빠짐 · 확인할 것)" aria-label="알림">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>
+    <span class="badge" id="bellBadge" hidden>0</span>
+  </button>
+  <button type="button" class="tib" id="themeBtn" title="밝게 / 어둡게" aria-label="밝게 / 어둡게">
+    <svg class="theme-moon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M21 12.8A8.5 8.5 0 1111.2 3a6.6 6.6 0 009.8 9.8z"/></svg>
+    <svg class="theme-sun" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2v2.5M12 19.5V22M4.2 4.2l1.8 1.8M18 18l1.8 1.8M2 12h2.5M19.5 12H22M4.2 19.8L6 18M18 6l1.8-1.8"/></svg>
+  </button>
+</header>
+
+<!-- 작업월 (계산이 쓰는 값 · 화면에는 제목줄 작업월로 보임) -->
+<div class="hidden" aria-hidden="true"><select id="selYear"></select><select id="selMonth"></select><b id="payDate">–</b></div>
+<nav class="tabs hidden" aria-hidden="true">
+  <button class="tab on" data-view="payroll">급여검증</button>
+  <button class="tab" data-view="pension">퇴직연금 계산기</button>
+  <button class="tab" data-view="dcsim">DC전환 시뮬레이터</button>
+</nav>
+<div id="modalRoot"></div>
+
+<!-- ================= 리본 ================= -->
+<nav class="ribbon" aria-label="메뉴">
+  <div class="rtabs" role="tablist">
+    <button type="button" class="rtab file" data-rt="file">파일</button>
+    <button type="button" class="rtab on" data-rt="payroll">급여검증</button>
+    <button type="button" class="rtab" data-rt="pension">퇴직연금 계산기</button>
+    <button type="button" class="rtab" data-rt="dcsim">DC전환 시뮬레이터</button>
+    <button type="button" class="rtab right" data-rt="settings" title="급여 기준값(최저임금·지급일·직책수당·출산휴가 등)">⚙ 설정</button>
+    <button type="button" class="rtab" data-rt="help">? 도움말</button>
+  </div>
+
+  <!-- 파일 -->
+  <div class="rpanel" data-rp="file" hidden>
+    <div class="rgrp"><div class="btns">
+      <button type="button" class="rb pri" data-cmd="pickFolder" data-label="storage 폴더 바꾸기"><span class="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>폴더 바꾸기</button>
+      <button type="button" class="rb" data-cmd="reload" data-label="자료 다시 읽기"><span class="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></span>다시 읽기</button>
+      <button type="button" class="rb" data-cmd="status" data-label="자료 현황"><span class="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg></span>자료 현황</button>
+    </div><div class="gl">storage</div></div>
+    <div class="rgrp"><div class="btns">
+      <button type="button" class="rb" data-cmd="save" data-label="지금 저장 (Ctrl+S)"><span class="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8M7 21v-7h10v7"/></svg></span>지금 저장</button>
+      <button type="button" class="rb" data-cmd="backups" data-label="백업에서 되돌리기"><span class="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2"/></svg></span>백업</button>
+      <button type="button" class="rb" id="resetBtn" data-ck data-label="화면 새로 시작 (저장된 자료 다시 읽음)"><span class="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 12a8 8 0 018-8 8 8 0 017 4M20 12a8 8 0 01-8 8 8 8 0 01-7-4"/><path d="M19 4v4h-4M5 20v-4h4"/></svg></span>새로 시작</button>
+    </div><div class="gl">저장 · 백업</div></div>
+    <div class="rgrp"><div class="btns">
+      <button type="button" class="rb" data-cmd="keys" data-label="단축키 표"><span class="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg></span>단축키</button>
+      <button type="button" class="rb" data-cmd="about" data-label="프로그램 정보"><span class="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg></span>정보</button>
+    </div><div class="gl">프로그램</div></div>
+  </div>
+
+  <!-- 급여검증 -->
+  <div class="rpanel" data-rp="payroll">
+    <div class="rgrp"><div class="btns">
+      <button type="button" class="rb pri" id="calcBtn" data-ck data-label="급여계산 실행" disabled><span class="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 7h6M9 11h6M9 15h3"/></svg></span>급여계산</button>
+      <button type="button" class="rb pri" id="verifyBtn" data-ck data-label="검증 실행 (급여대장 대조)" disabled><span class="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></svg></span>검증</button>
+    </div><div class="gl">계산</div></div>
+    <div class="rgrp"><div class="btns">
+      <button type="button" class="rb" data-cmd="openCalc" data-label="급여명세 창 열기"><span class="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11"/></svg></span>급여명세</button>
+      <button type="button" class="rb" data-cmd="openVerify" data-label="검증결과 창 열기"><span class="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 12l3 3 6-6"/></svg></span>검증결과</button>
+    </div><div class="gl">결과 창</div></div>
+    <div class="rgrp"><div class="rbs">
+      <button type="button" class="rs" data-cmd="reload" data-label="자료 다시 읽기"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>다시 읽기</button>
+      <button type="button" class="rs" data-cmd="status" data-label="자료 현황"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>자료 현황</button>
+      <button type="button" class="rs" data-cmd="ledger" data-label="급여대장 직접 첨부"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 2h9l5 5v13a2 2 0 01-2 2H6a2 2 0 01-2-2V4a2 2 0 012-2z"/><path d="M14 2v6h6"/></svg>급여대장 첨부</button>
+    </div><div class="gl">자료</div></div>
+    <div class="rgrp"><div class="rbs">
+      <button type="button" class="rs" data-cmd="carry" data-label="휴직 확인"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M3 9h18M8 2v4M16 2v4"/></svg>휴직 확인</button>
+      <button type="button" class="rs" data-cmd="discipline" data-label="징계·근태 추가"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>징계·근태</button>
+      <button type="button" class="rs" data-cmd="drawer" data-label="알림 보기"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/></svg>알림</button>
+    </div><div class="gl">수기 입력</div></div>
+    <div class="rgrp"><div class="rbs">
+      <button type="button" class="rs" data-cmd="up" data-up="annual" data-label="연차수당 업로드"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>연차수당</button>
+      <button type="button" class="rs" data-cmd="up" data-up="prod" data-label="생산성향상격려금 업로드"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M13 3L4 14h7l-1 7 9-11h-7l1-7z"/></svg>생산성격려금</button>
+      <button type="button" class="rs" data-cmd="up" data-up="etc" data-label="기타 지급·공제 업로드"><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>기타 지급·공제</button>
+    </div><div class="gl">변동 업로드</div></div>
+    <div class="rgrp"><div class="btns">
+      <button type="button" class="rb" data-cmd="xlsPay" data-label="급여명세 엑셀 저장"><span class="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></svg></span>급여명세</button>
+      <button type="button" class="rb" data-cmd="xlsVerify" data-label="검증결과 엑셀 저장"><span class="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></svg></span>검증결과</button>
+      <button type="button" class="rb" data-cmd="print" data-label="맨 위 창 인쇄 · PDF (Ctrl+P)"><span class="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="7"/></svg></span>인쇄·PDF</button>
+    </div><div class="gl">내보내기</div></div>
+  </div>
+
+  <!-- 퇴직연금 계산기 -->
+  <div class="rpanel" data-rp="pension" hidden>
+    <div class="rgrp"><div class="btns">
+      <button type="button" class="rb pri" data-cmd="pnCalc" data-label="퇴직급여 계산"><span class="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 7h6M9 11h6M9 15h3"/></svg></span>퇴직급여 계산</button>
+    </div><div class="gl">계산</div></div>
+    <div class="rgrp"><div class="btns">
+      <button type="button" class="rb" data-cmd="pnXlsx" data-label="퇴직자 전체 엑셀"><span class="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></svg></span>엑셀(전체)</button>
+      <button type="button" class="rb" data-cmd="pnReset" data-label="계산기 지금 슬롯 초기화"><span class="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 12a8 8 0 018-8 8 8 0 017 4M19 4v4h-4"/></svg></span>슬롯 초기화</button>
+    </div><div class="gl">퇴직자 1~10 (자동 저장)</div></div>
+  </div>
+
+  <!-- DC전환 -->
+  <div class="rpanel" data-rp="dcsim" hidden>
+    <div class="rgrp"><div class="btns">
+      <button type="button" class="rb pri" data-cmd="dcRun" data-label="DC 월별 시뮬레이션 실행"><span class="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V5m0 14h16M8 15l4-6 3 3 4-6"/></svg></span>시뮬레이션</button>
+    </div><div class="gl">계산</div></div>
+    <div class="rgrp"><div class="btns">
+      <button type="button" class="rb" data-cmd="dcPrint" data-label="DC 전환 리포트 (인쇄·PDF)"><span class="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="7"/></svg></span>리포트</button>
+    </div><div class="gl">내보내기</div></div>
+  </div>
+</nav>
+
+<!-- ================= 급여검증 ================= -->
+<div class="mainwrap" id="mainwrap">
+<main class="stage pay" id="view-payroll">
+  <section class="col left">
+    <div class="card">
+      <div class="head"><h2>이번 달 자료</h2><span class="hint">storage 에서 자동</span><div class="tail"><span class="pill n" id="fileBadge">–</span></div></div>
+      <div class="body tight" id="filePanel"><div class="empty">폴더 연결 후 표시</div></div>
+    </div>
+    <div class="card">
+      <div class="head"><h2>변동 업로드</h2><span class="hint">사번 · 금액 양식</span></div>
+      <div class="body tight">
+        <div class="uprow" data-up="annual" id="up-annual">
+          <div class="u-ic"><svg viewBox="0 0 24 24" fill="none"><path d="M12 19V5M5 12l7-7 7 7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+          <div><div class="u-name">연차수당 <span class="pill n">1월만</span></div><div class="u-sub" id="sub-annual" data-def="사번 · 금액">사번 · 금액</div></div>
+          <div class="u-act"><label class="btn btn-ghost btn-sm">첨부<input type="file" class="hidden upfile" data-up="annual" accept=".xlsx,.xls"></label></div>
+        </div>
+        <div class="uprow" data-up="prod" id="up-prod">
+          <div class="u-ic"><svg viewBox="0 0 24 24" fill="none"><path d="M13 3L4 14h7l-1 7 9-11h-7l1-7z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></div>
+          <div><div class="u-name">생산성향상격려금</div><div class="u-sub" id="sub-prod" data-def="사번 · 금액">사번 · 금액</div></div>
+          <div class="u-act"><label class="btn btn-ghost btn-sm">첨부<input type="file" class="hidden upfile" data-up="prod" accept=".xlsx,.xls"></label></div>
+        </div>
+        <div class="uprow" data-up="etc" id="up-etc">
+          <div class="u-ic"><svg viewBox="0 0 24 24" fill="none"><circle cx="5" cy="12" r="2" fill="currentColor"/><circle cx="12" cy="12" r="2" fill="currentColor"/><circle cx="19" cy="12" r="2" fill="currentColor"/></svg></div>
+          <div><div class="u-name">기타 지급·공제</div><div class="u-sub" id="sub-etc" data-def="사번 · 구분 · 금액">사번 · 구분 · 금액</div></div>
+          <div class="u-act"><label class="btn btn-ghost btn-sm">첨부<input type="file" class="hidden upfile" data-up="etc" accept=".xlsx,.xls"></label></div>
+        </div>
+        <div class="fi-tip">월 폴더에 이름에 '연차'·'생산성'·'기타'가 든 파일을 넣어 두면 자동으로 붙음</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="col right">
+    <div class="card">
+      <div class="head"><h2 id="progTitle">진행</h2><span class="hint" id="progSub"></span></div>
+      <div class="steps" id="steps"></div>
+      <div class="kpis" id="kpis"></div>
+    </div>
+
+    <div class="card">
+      <div class="head"><h2>계산 · 검증</h2><span class="hint">급여계산 → 급여대장 대조</span>
+        <div class="tail"><span class="dz-mini">급여대장</span><span class="badge n" id="ledgerBadge">미첨부</span></div></div>
+      <div class="body">
+        <div class="cv-row">
+          <button type="button" class="btn btn-primary" data-cmd="calc">급여계산</button>
+          <button type="button" class="btn btn-primary" data-cmd="verify">검증</button>
+          <label class="ledgerpick" id="ledgerDrop" title="월 폴더의 급여대장 말고 다른 파일로 검증할 때만"><span class="dz-t">급여대장 직접 첨부</span><input type="file" id="ledgerInput" accept=".xlsx,.xls" hidden></label>
+        </div>
+        <div class="tiles mini hidden" id="calcTiles">
+          <div class="tile"><div class="t-k">대상 인원</div><div class="t-v" id="tiTotal">–</div></div>
+          <div class="tile info"><div class="t-k">일할</div><div class="t-v" id="tiIlhal">–</div></div>
+          <div class="tile info"><div class="t-k">특이</div><div class="t-v" id="tiSpecial">–</div></div>
+          <div class="tile warn"><div class="t-k">점검</div><div class="t-v" id="tiWarn">–</div></div>
+          <div class="tile block"><div class="t-k">차단</div><div class="t-v" id="tiBlock">–</div></div>
+        </div>
+        <div class="rowbtns hidden" id="calcActions">
+          <button class="btn btn-ghost btn-block" id="openCalcBtn">급여명세 창 열기</button>
+        </div>
+        <div class="tiles mini hidden" id="verifyTiles">
+          <div class="tile ok"><div class="t-k">일치</div><div class="t-v" id="tiOk">–</div></div>
+          <div class="tile bad"><div class="t-k">불일치</div><div class="t-v" id="tiBad">–</div></div>
+        </div>
+        <div class="rowbtns hidden" id="verifyActions">
+          <button class="btn btn-ghost btn-block" id="openVerifyBtn">검증결과 창 열기</button>
+        </div>
+        <div id="verifySummary"></div>
+      </div>
+    </div>
+
+    <div class="card" id="alertCard">
+      <div class="head"><h2>확인할 것</h2><span class="hint">눌러서 입력 · 처리</span></div>
+      <div class="body">
+        <div id="calcAlerts" class="alerts"></div>
+        <div id="verifyAlerts" class="alerts"></div>
+        <div class="empty al-empty">급여계산 · 검증 후 확인할 것이 여기 나옴</div>
+      </div>
+    </div>
+
+    <div class="two">
+      <div class="card" id="carryCard">
+        <div class="head"><h2>휴직 확인</h2><span class="hint">무급·의병휴직 종료일</span><div class="tail"><span class="badge n" id="carryBadge">0</span></div></div>
+        <div class="body"><div id="carryList"><div class="empty">자료 읽은 뒤 자동 감지</div></div></div>
+      </div>
+      <div class="card" id="discCard">
+        <div class="head"><h2>징계 · 근태</h2><span class="hint">감봉·정직·결근·지각</span><div class="tail"><span class="chip-add" id="addDiscipline">+ 추가</span></div></div>
+        <div class="body"><div id="disciplineList"></div></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- ================= 퇴직연금 계산기 ================= -->
+<main class="stage pension hidden" id="view-pension">
+  <section class="col left">
+    <div class="card accent">
+      <div class="head"><h2>퇴직급여 계산</h2><span class="hint">개별 · 세전~세후</span></div>
+      <div class="body">
+        <div class="pf-row">
+          <label>퇴직자</label>
+          <select id="pn-retiree" style="flex:1"><option value="">— 발령의 퇴직자 선택 —</option></select>
+        </div>
+        <div class="pf-row">
+          <label>사번</label>
+          <input type="text" id="pn-sabun" placeholder="사번 직접 입력">
+          <button class="btn btn-ghost btn-sm" id="pn-load" title="읽은 자료에서 연봉·연차·고정역량 불러오기">불러오기</button>
+        </div>
+        <div class="pf-grid">
+          <div class="pf-f"><label>성명</label><input type="text" id="pn-name"></div>
+          <div class="pf-f"><label>제도</label><select id="pn-type"><option value="DB">DB(확정급여)</option><option value="DC">DC(확정기여)</option></select></div>
+          <div class="pf-f"><label>입사일 <span class="rq">*</span></label><input type="date" id="pn-join"></div>
+          <div class="pf-f"><label>퇴직일 <span class="rq">*</span></label><input type="date" id="pn-leave"></div>
+          <div class="pf-f"><label>평균임금 종료일 <span class="pf-h">기본=퇴직일</span></label><input type="date" id="pn-avgend"></div>
+          <div class="pf-f"><label>중간정산일 <span class="pf-h">선택</span></label><input type="date" id="pn-mid"></div>
+          <div class="pf-f"><label>연차수당 <span class="pf-h">최근1개월</span></label><input type="number" id="pn-annual" placeholder="0"></div>
+          <div class="pf-f"><label>고정역량가급 <span class="pf-h">월</span></label><input type="number" id="pn-duty" placeholder="0"></div>
+        </div>
+        <div id="pn-avgend-note" class="pn-shift-note"></div>
+        <div class="pf-sec">
+          <div class="pf-sec-h">연봉내역 <span class="pf-h">기본급·성과급·성과가급·변동역량1·2 (÷12 반영)</span> <span class="chip-add" id="pn-add-sal">+ 계약 추가</span></div>
+          <div id="pn-sal-list"></div>
+        </div>
+        <div class="pf-sec">
+          <div class="pf-sec-h">근속 제외기간 <span class="pf-h">무급휴직·정직 등 (수기)</span> <span class="chip-add" id="pn-add-excl">+ 추가</span></div>
+          <div id="pn-excl-list"></div>
+        </div>
+        <button class="btn btn-primary btn-block" id="pn-calc" style="margin-top:14px">퇴직급여 계산</button>
+      </div>
+    </div>
+    <div class="tipcard">
+      <b>사용법</b> 퇴직자 고르기 또는 사번 입력 후 <b>불러오기</b>(읽은 자료에서 연봉·연차·고정역량 자동) → 입사일·퇴직일 확인 → 제외기간·중간정산 있으면 추가 → <b>퇴직급여 계산</b>. 퇴직자 1~10 은 storage/data 에 자동 저장.
+    </div>
+  </section>
+  <section class="col right">
+    <div class="pn-slots">
+      <span class="pn-slots-label">퇴직자</span>
+      <div class="pn-slot-btns" id="pn-slot-btns"></div>
+      <button class="btn btn-ghost btn-sm" id="pn-xlsx" title="채워진 슬롯 전체를 성명별 시트로 엑셀 1개 파일 내보내기">엑셀(전체)</button>
+      <button class="btn btn-ghost btn-sm" id="pn-reset" title="현재 슬롯의 입력·결과만 초기화 (급여검증엔 영향 없음)">슬롯 초기화</button>
+    </div>
+    <div id="pn-result"><div class="pn-empty">왼쪽 정보를 넣고 <b>퇴직급여 계산</b>을 누르면 됨</div></div>
+  </section>
+</main>
+
+<!-- ================= DC 전환 시뮬레이터 ================= -->
+<main class="stage pension hidden" id="view-dcsim">
+  <section class="col left">
+    <div class="card accent">
+      <div class="head"><h2>DC 전환 시뮬레이션</h2><span class="hint">월별 세전 퇴직급여 비교</span></div>
+      <div class="body">
+        <div class="dc-top">
+          <div class="pf-row">
+            <label>사번</label>
+            <input type="text" id="dc-sabun" placeholder="사번 직접 입력">
+            <button class="btn btn-ghost btn-sm" id="dc-load" title="읽은 자료에서 연봉·연차·고정역량 불러오기">불러오기</button>
+          </div>
+          <div class="pf-grid">
+            <div class="pf-f"><label>성명</label><input type="text" id="dc-name"></div>
+            <div class="pf-f"><label>그룹입사일 <span class="rq">*</span></label><input type="date" id="dc-join"></div>
+            <div class="pf-f"><label>연차수당 <span class="pf-h">최근1개월</span></label><input type="number" id="dc-annual" placeholder="0"></div>
+            <div class="pf-f"><label>고정역량가급 <span class="pf-h">월</span></label><input type="number" id="dc-duty" placeholder="0"></div>
+            <div class="pf-f"><label>시작월 <span class="rq">*</span></label><input type="month" id="dc-from"></div>
+            <div class="pf-f"><label>종료월 <span class="rq">*</span></label><input type="month" id="dc-to"></div>
+            <div class="pf-f"><label>전환일 <span class="pf-h">매월 1일 고정</span></label><input type="text" value="매월 1일" disabled></div>
+          </div>
+        </div>
+        <div class="pf-sec">
+          <div class="pf-sec-h">연봉 인상 가정 <span class="pf-h">매년 4/1 · 기본급→성과급→성과가급 재산정, 천원미만 절사</span></div>
+          <div class="pf-grid">
+            <div class="pf-f"><label>기본급 인상율(%) <span class="pf-h">기본+평가+승진상실보전</span></label><input type="number" id="dc-raise" step="0.01" placeholder="예: 3.5 (0=미반영)"></div>
+            <div class="pf-f"><label>성과평가 등급</label><select id="dc-grade"><option>A</option><option>B+</option><option selected>B0</option><option>B-</option><option>C</option></select></div>
+            <div class="pf-f"><label>직급군 <span class="pf-h">성과계수 표</span></label><select id="dc-jobgrade"><option value="1">L·P·JA1~7</option><option value="2">그 외</option></select></div>
+          </div>
+        </div>
+        <div class="pf-sec">
+          <div class="pf-sec-h">연봉내역 <span class="pf-h">기본급·능력급·성과급·성과가급·변동역량1·2 (÷12)</span> <span class="chip-add" id="dc-add-sal">+ 계약 추가</span></div>
+          <div id="dc-sal-list"></div>
+        </div>
+        <div class="pf-sec">
+          <div class="pf-sec-h">근속 제외기간 <span class="pf-h">무급휴직·정직 등 (수기)</span> <span class="chip-add" id="dc-add-excl">+ 추가</span></div>
+          <div id="dc-excl-list"></div>
+        </div>
+        <button class="btn btn-primary btn-block" id="dc-run" style="margin-top:14px">월별 시뮬레이션 실행</button>
+      </div>
+    </div>
+    <div class="tipcard">
+      <b>원리</b> 전월 20일까지 신청 시 <b>익월 1일자</b> 전환. 각 달 <b>1일을 퇴직일로 가정</b>해 세전 퇴직급여를 산출. 직전 3개월 합산일수(89~92일)가 달라 <b>평균임금</b>이 월마다 다르고, 재직일수(계수)는 매달 늘어남 → 언제 넘기는 게 유리한지 비교. (세금은 전환 시 즉시 원천징수 없어 제외)
+    </div>
+  </section>
+  <section class="col right">
+    <div id="dc-result"><div class="pn-empty">왼쪽 정보·기간을 넣고 <b>월별 시뮬레이션</b>을 누르면 됨</div></div>
+  </section>
+</main>
+</div>
+
+<!-- ================= 알림 서랍 ================= -->
+<aside class="drawer" id="drawer" aria-label="알림">
+  <div class="dr-h"><b>알림</b><span class="sp"></span><button type="button" class="wb wx" onclick="document.getElementById('drawer').classList.remove('on')" aria-label="닫기">✕</button></div>
+  <div class="dr-b">
+    <div class="dr-sec">자료</div>
+    <div id="drawerData" class="alerts"></div>
+    <div class="dr-sec">계산 · 검증</div>
+    <p class="fn">급여계산·검증에서 확인할 것은 본 화면 <b>확인할 것</b> 칸에 있음 · 눌러서 입력·처리</p>
+    <button type="button" class="btn btn-sm" onclick="document.getElementById('drawer').classList.remove('on');var c=document.getElementById('alertCard');if(c){c.scrollIntoView({behavior:'smooth',block:'start'});}">확인할 것으로 가기</button>
+  </div>
+</aside>
+
+<!-- ================= 상태줄 ================= -->
+<footer class="statusbar">
+  <span id="readyTob" class="sb-tob" hidden></span><span id="sbTob" class="sb-tob"></span><span id="sbText">준비</span>
+  <span class="sp"></span>
+  <span id="sbSel" class="sbsel"></span>
+  <button type="button" class="sbk" data-cmd="cmdk">Ctrl+K 명령 찾기</button>
+  <button type="button" class="sbk" data-cmd="keys">? 단축키</button>
+  <span class="sig">Made by SHIN</span>
+</footer>
+
+<!-- ================= 첫 화면 ================= -->
+<div class="cover" id="cover"></div>
+<div class="toasts" id="toasts"></div>
+
+<script src="vendor/xlsx.full.min.js"></script>
+<script src="js/tob.js?v=2.0.0"></script>
+<script src="js/recognize.js?v=2.0.0"></script>
+<script src="js/config.js?v=2.0.0"></script>
+<script src="js/engine.js?v=2.0.0"></script>
+<script src="js/pension.js?v=2.0.0"></script>
+<script src="js/store.js?v=2.0.0"></script>
+<script src="js/win.js?v=2.0.0"></script>
+<script src="js/app.js?v=2.0.0"></script>
+<script src="js/shell.js?v=2.0.0"></script>
+</body>
+</html>

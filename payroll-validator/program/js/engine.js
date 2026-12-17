@@ -5,7 +5,7 @@
    - 임금피크·육아기단축 연봉누락 차단 / 성과가급 분기(1·4·7·10)
    - 직책수당(고정역량가급) / 14명 특례 / 징계 / 무급휴가 감액(절하)
    ============================================================ */
-window.PV_BUILD = window.PV_BUILD || {}; window.PV_BUILD['engine'] = '2026-12-17.2';   // ★ 버전 — 파일 섞임 감지용(배포 시 일괄 갱신)
+window.PV_BUILD = window.PV_BUILD || {}; window.PV_BUILD['engine'] = '2.0.0';   // ★ 버전 — 파일 섞임 감지용(배포 시 일괄 갱신)
 window.PV = window.PV || {};
 (function (PV) {
   'use strict';

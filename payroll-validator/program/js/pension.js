@@ -6,7 +6,7 @@
    - 퇴직소득세: 근속연수공제·환산급여공제·기본세율 → 세후 실지급액
    기준값(공제표·세율표 등)은 config.js(PV.CONFIG)에서 읽음.
    ============================================================ */
-window.PV_BUILD = window.PV_BUILD || {}; window.PV_BUILD['pension'] = '2026-12-17.2';   // ★ 버전 — 파일 섞임 감지용(배포 시 일괄 갱신)
+window.PV_BUILD = window.PV_BUILD || {}; window.PV_BUILD['pension'] = '2.0.0';   // ★ 버전 — 파일 섞임 감지용(배포 시 일괄 갱신)
 window.PV = window.PV || {};
 (function (PV) {
   'use strict';

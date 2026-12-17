@@ -2,7 +2,7 @@
    recognize.js — 파일 자동 인식 & 파싱
    폴더 안에 여러 xlsx를 넣어도 내용(헤더)으로 종류 판별
    ============================================================ */
-window.PV_BUILD = window.PV_BUILD || {}; window.PV_BUILD['recognize'] = '2026-12-17.2';   // ★ 버전 — 파일 섞임 감지용(배포 시 일괄 갱신)
+window.PV_BUILD = window.PV_BUILD || {}; window.PV_BUILD['recognize'] = '2.0.0';   // ★ 버전 — 파일 섞임 감지용(배포 시 일괄 갱신)
 window.PV = window.PV || {};
 (function (PV) {
   'use strict';

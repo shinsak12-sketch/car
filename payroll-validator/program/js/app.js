@@ -2,7 +2,7 @@
    app.js — UI 오케스트레이션
    입력 → [급여계산](검색기 새 창) → 급여대장 → [검증](새 창) → [최종저장]
    ============================================================ */
-window.PV_BUILD = window.PV_BUILD || {}; window.PV_BUILD['app'] = '2026-12-17.2';   // ★ 버전 — 파일 섞임 감지용(배포 시 일괄 갱신)
+window.PV_BUILD = window.PV_BUILD || {}; window.PV_BUILD['app'] = '2.0.0';   // ★ 버전 — 파일 섞임 감지용(배포 시 일괄 갱신)
 (function (PV) {
   'use strict';
   const $ = s => document.querySelector(s);
@@ -39,15 +39,15 @@ window.PV_BUILD = window.PV_BUILD || {}; window.PV_BUILD['app'] = '2026-12-17.2'
   /* ---------- 버전 표시 · 파일 섞임 감지 ----------
      각 js 파일 맨 위 PV_BUILD 날짜가 모두 같아야 정상. 옛 파일이 섞였거나(덮어쓰기 누락·다른 폴더)
      브라우저가 옛 파일을 쓰면 빨간 경고. 옛 파일엔 PV_BUILD가 없어 '없음'으로 잡힘. */
-  (function () {
-    const B = window.PV_BUILD || {}, want = B.app, files = ['recognize', 'config', 'engine', 'pension', 'app'];
+  addEventListener('DOMContentLoaded', function () {   // shell.js 까지 다 읽은 뒤 확인
+    const B = window.PV_BUILD || {}, want = B.app, files = ['recognize', 'config', 'engine', 'pension', 'store', 'win', 'app', 'shell'];
     const bad = files.filter(f => B[f] !== want);
     const v = $('#pv-ver'); if (!v) return;
     if (!bad.length) { v.textContent = '· v' + want; v.style.cssText = 'opacity:.75'; return; }
     v.textContent = '· ⚠ 파일 버전 섞임'; v.style.cssText = 'color:#fff;background:var(--bad,#d33);padding:1px 6px;border-radius:6px;font-weight:800';
     v.title = '기준 v' + want + ' · 다른 파일: ' + bad.map(f => f + '.js=' + (B[f] || '옛 버전')).join(', ') + ' → zip을 새 폴더에 통째로 풀고 그 폴더의 index.html을 여세요';
     setTimeout(() => toast('⚠ 프로그램 파일 버전이 섞여 있습니다 (' + bad.map(f => f + '.js').join(', ') + ') — zip을 새 폴더에 통째로 풀어 다시 여세요', 'bad'), 300);
-  })();
+  });
 
   /* ---------- period ---------- */
   (function () {
@@ -62,41 +62,44 @@ window.PV_BUILD = window.PV_BUILD || {}; window.PV_BUILD['app'] = '2026-12-17.2'
 
   const readFile = f => f.arrayBuffer();
 
-  /* ---------- folder (발령 다중파일 누적, 아카이브 로드) ---------- */
-  $('#folderInput').onchange = async (e) => {
-    const all = [...e.target.files];
-    const xls = all.filter(f => /\.x(lsx|ls)$/i.test(f.name));
-    const jsons = all.filter(f => /\.json$/i.test(f.name));
-    if (!xls.length && !jsons.length) { toast('엑셀 파일이 없습니다', 'bad'); return; }
-    // 기준 데이터 리셋(재선택 시 중복 방지)
-    store.salary = store.roster = store.order = store.vacation = null; store.holiday = []; store.dutyextra = []; store.files = {}; store.fileCounts = {};
-    let ok = 0;
-    for (const f of xls) {
-      try {
-        const res = PV.readWorkbook(await readFile(f), f.name);
-        if (res.type === 'unknown' || !res.data) continue;
-        if (res.type === 'ledger') { store.ledger = res.data; store.files.ledger = f.name; markLedger(); continue; }
-        if (res.type === 'order' || res.type === 'salary' || res.type === 'vacation') { // 여러 발령·연봉·휴가 파일 누적
-          store[res.type] = (store[res.type] || []).concat(res.data);
-          store.fileCounts[res.type] = (store.fileCounts[res.type] || 0) + 1;
-          store.files[res.type] = store.fileCounts[res.type] > 1 ? `${store.fileCounts[res.type]}개 파일` : f.name;
-        } else if (res.type === 'holiday') {
-          store.holiday = [...new Set([...(store.holiday || []), ...res.data])]; store.files.holiday = f.name;
-        } else if (res.type === 'dutyextra') {
-          store.dutyextra = res.data; store.files.dutyextra = f.name;
-        } else { store[res.type] = res.data; store.files[res.type] = f.name; }
-        ok++;
-      } catch (err) { console.error(f.name, err); }
-    }
-    // 전월 처리 아카이브
-    const arch = [];
-    for (const f of jsons) { try { const t = JSON.parse(await f.text()); if (t && t.type === 'pv-archive') arch.push(t); } catch (e) {} }
-    if (arch.length) { arch.sort((a, b) => (a.ym < b.ym ? 1 : -1)); applyArchive(arch[0]); }
-
-    $('#folderBadge').textContent = '연결됨'; $('#folderBadge').className = 'badge g';
-    renderFolder(); detectLeaves(); renderDiscipline(); updatePayday(); refresh();
-    toast(`폴더 인식 완료 · ${ok}개 기준 파일` + (arch.length ? ` · 전월 처리내역 불러옴` : ''), 'ok');
-  };
+  /* ---------- storage 에서 읽은 그 달 자료 넣기 (shell.js 가 폴더를 읽어 넘김) ----------
+     L = { salary, roster, order, vacation, holiday, dutyextra, ledger, files, fileCounts }
+     예전 '폴더 선택'과 같은 자리(store)에 넣음 → 계산은 예전과 똑같이 돌아감 */
+  function applyLoaded(L) {
+    store.salary = L.salary || null; store.roster = L.roster || null; store.order = L.order || null; store.vacation = L.vacation || null;
+    store.holiday = L.holiday || []; store.dutyextra = L.dutyextra || []; store.ledger = L.ledger || null;
+    store.files = Object.assign({}, L.files || {}); store.fileCounts = Object.assign({}, L.fileCounts || {});
+    payrollResult = null; verifyResult = null; resetResultUI();
+    markLedger(); detectLeaves(); renderDiscipline(); updatePayday(); refresh();
+  }
+  // 그 달 수기입력·처리내역 되돌려 넣기 (월 바꿀 때마다 새로)
+  function applyMonthState(S, prevResolutions) {
+    S = S || {};
+    store.carry = new Map(S.carry || []);
+    store.discipline = (S.discipline || []).map(d => Object.assign({}, d));
+    store.overrides.unpaidVac = new Map(S.unpaidVac || []);
+    store.overrides.maternity = new Map(S.maternity || []);
+    store.sogeupAbsorb = new Map(S.sogeupAbsorb || []);
+    store.resolutions = new Map(prevResolutions || []);   // 전월 검증 처리내역 → 이번달 소급 계산에 반영
+    store.uploadsMeta = JSON.parse(JSON.stringify(S.uploads || {}));
+    ['annual', 'prod', 'etc'].forEach(k => {
+      const map = store.uploads[k]; map.clear();
+      const u = (S.uploads || {})[k];
+      const box = $('#up-' + k), sub = $('#sub-' + k);
+      if (u && u.rows && u.rows.length) {
+        if (k === 'etc') u.rows.forEach(r => { if (!map.has(r.사번)) map.set(r.사번, []); map.get(r.사번).push({ 구분: r.구분, 금액: r.금액 }); });
+        else u.rows.forEach(r => map.set(r.사번, r.금액));
+        if (box) box.classList.add('loaded'); if (sub) sub.textContent = `${u.rows.length}건 · ${u.name || ''}`;
+      } else { if (box) box.classList.remove('loaded'); if (sub) sub.textContent = sub.dataset.def || sub.textContent; }
+    });
+    detectLeaves(); renderDiscipline(); refresh();
+  }
+  function resetResultUI() {
+    ['#calcTiles', '#verifyTiles', '#calcActions', '#verifyActions'].forEach(s => { const e = $(s); if (e) e.classList.add('hidden'); });
+    ['#calcAlerts', '#verifyAlerts', '#verifySummary'].forEach(s => { const e = $(s); if (e) e.innerHTML = ''; });
+    ['#calcExcel', '#verifyExcel'].forEach(s => { const e = $(s); if (e) e.remove(); });
+    document.dispatchEvent(new CustomEvent('pv:reset'));
+  }
 
   function applyArchive(a) {
     store.carry = new Map(a.carry || []);
@@ -107,34 +110,26 @@ window.PV_BUILD = window.PV_BUILD || {}; window.PV_BUILD['app'] = '2026-12-17.2'
     toast(`전월(${a.ym}) 처리내역 불러옴 — 이월휴직·징계·검증처리 자동 반영`, 'ok');
   }
 
-  function renderFolder() {
-    const wrap = $('#folderFiles'); wrap.innerHTML = '';
-    const unit = { holiday: '일', dutyextra: '명' };
-    ['salary', 'roster', 'order', 'vacation', 'holiday', 'dutyextra'].forEach(type => {
-      const lab = PV.FILE_LABELS[type];
-      const arr = type === 'dutyextra' ? store.dutyextra : store[type];
-      const loaded = Array.isArray(arr) ? arr.length > 0 : arr != null;
-      const cnt = Array.isArray(arr) ? arr.length : 0;
-      const it = el('div', 'fileitem ' + (loaded ? 'ok' : 'miss'));
-      it.innerHTML = `<span class="dot"></span>
-        <div><div class="fi-name">${lab.name}${(type === 'order' || type === 'salary' || type === 'vacation') && store.fileCounts[type] > 1 ? ` <span class="badge g" style="font-size:9px">${store.fileCounts[type]}개 합침</span>` : ''}</div><div class="fi-sub">${lab.sub}</div></div>
-        <div class="fi-meta">${loaded ? `<span class="badge g">${cnt}${unit[type] || '건'}</span>` : `<span class="badge n">${type === 'dutyextra' ? '없음' : '미인식'}</span>`}
-        <div class="fi-file">${esc(store.files[type] || '')}</div></div>`;
-      wrap.appendChild(it);
-    });
-  }
-
   /* ---------- ledger ---------- */
   $('#ledgerInput').onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
     try {
       const res = PV.readWorkbook(await readFile(f), f.name);
       if (res.type !== 'ledger') { toast('급여대장 형식이 아닙니다', 'bad'); return; }
-      store.ledger = res.data; store.files.ledger = f.name; markLedger(); refresh(); toast('급여대장 첨부 완료', 'ok');
+      // 첨부한 파일의 귀속년월만 바꿔 끼움 — 지난 달 대장(소급 계산용)은 그대로 둠
+      const ymOf = r => { const v = String(r.귀속년월 || '').replace(/[^0-9]/g, ''); return v.length >= 6 ? v.slice(0, 4) + '-' + v.slice(4, 6) : ''; };
+      const { y, m } = target(), cur = `${y}-${String(m).padStart(2, '0')}`;
+      res.data.forEach(r => { if (!ymOf(r)) r.귀속년월 = cur; });
+      const yms = new Set(res.data.map(ymOf));
+      store.ledger = (store.ledger || []).filter(r => !yms.has(ymOf(r))).concat(res.data);
+      store.files.ledger = f.name; markLedger(); refresh(); toast('급여대장 첨부 완료 · ' + [...yms].join(', '), 'ok');
     } catch (err) { toast('읽기 실패', 'bad'); console.error(err); }
   };
   function markLedger() {
-    const n = store.ledger ? store.ledger.length : 0;
+    // 지난 달 대장(소급용)도 같이 들어 있으므로 이번 달(귀속년월) 행만 셈
+    const { y, m } = target(), cur = `${y}${String(m).padStart(2, '0')}`;
+    const all = store.ledger || [], mine = all.filter(r => String(r.귀속년월 || '').replace(/[^0-9]/g, '').slice(0, 6) === cur);
+    const n = mine.length || (all.some(r => r.귀속년월) ? 0 : all.length);
     $('#ledgerBadge').textContent = n ? `${n}행` : '미첨부'; $('#ledgerBadge').className = 'badge ' + (n ? 'g' : 'n');
     if (n) $('#ledgerDrop').querySelector('.dz-t').textContent = store.files.ledger || '첨부됨';
   }
@@ -144,6 +139,7 @@ window.PV_BUILD = window.PV_BUILD || {}; window.PV_BUILD['app'] = '2026-12-17.2'
     const f = e.target.files[0]; if (!f) return; const kind = inp.dataset.up;
     try {
       const rows = PV.readAmount(await readFile(f), kind === 'etc');
+      store.uploadsMeta = store.uploadsMeta || {}; store.uploadsMeta[kind] = { name: f.name, rows };   // 그 달 자료로 자동 저장
       const map = store.uploads[kind]; map.clear();
       if (kind === 'etc') rows.forEach(r => { if (!map.has(r.사번)) map.set(r.사번, []); map.get(r.사번).push({ 구분: r.구분, 금액: r.금액 }); });
       else rows.forEach(r => map.set(r.사번, r.금액));
@@ -466,7 +462,8 @@ ${duty}
     $('#calcActions').classList.toggle('hidden', res.blocked);
     ensureExtraButtons(); refresh();
     if (res.blocked) { toast('연봉 미입력 — 전체 계산 차단', 'bad'); }
-    else { if (openWindow) openPayrollWindow(); toast(`급여계산 완료 · ${res.summary.total}명 — 검증에서 확인하세요`, 'ok'); }
+    else { if (openWindow) openPayrollWindow(); toast(`급여계산 완료 · ${res.summary.total}명 — 검증에서 확인`, 'ok'); }
+    document.dispatchEvent(new CustomEvent('pv:calc', { detail: res }));
   }
   // 급여계산 실행 시 리스트 창은 자동으로 열지 않음(검증에서 확인). '창 열기' 버튼으로 수동 오픈.
   $('#calcBtn').onclick = () => { try { runCalc(false); } catch (e) { console.error(e); toast('오류: ' + e.message, 'bad'); } };
@@ -533,6 +530,7 @@ ${duty}
     if ($('#tiOk')) $('#tiOk').textContent = ok;
     if ($('#tiBad')) $('#tiBad').textContent = bad;
     ensureExtraButtons();
+    document.dispatchEvent(new CustomEvent('pv:verifychange', { detail: verifyResult }));
   }
   // 팝업 '검증 저장'에서 호출 — 처리·오류 요약 리스트를 랜딩 페이지 검증 영역에 렌더
   window.__pvSaveVerify = function () {
@@ -574,8 +572,12 @@ ${duty}
     renderAlerts($('#verifyAlerts'), res.alerts);
     $('#verifyActions').classList.remove('hidden');
     ensureExtraButtons();
+    // 저장해 둔 이번달 처리 표시(당월적용·후단·정상처리·오류확인) 다시 입힘
+    const re = (window.PVShell && PVShell.applyMarks) ? PVShell.applyMarks(res) : 0;
+    if (re) { refreshVerifyTiles(); renderVerifySummary(); }
     if (openWindow) openVerifyWindow();
-    toast(res.summary.bad ? `검증 완료 · 불일치 ${res.summary.bad}명` : '전원 완전일치 · 최종저장 가능', res.summary.bad ? '' : 'ok');
+    toast(res.summary.bad ? `검증 완료 · 불일치 ${res.summary.bad}명` + (re ? ` · 저장된 처리 ${re}건 다시 적용` : '') : '전원 완전일치', res.summary.bad ? '' : 'ok');
+    document.dispatchEvent(new CustomEvent('pv:verify', { detail: res }));
   }
   $('#verifyBtn').onclick = () => { if (!payrollResult) { toast('먼저 급여계산을 실행하세요', 'bad'); return; } try { runVerify(true); } catch (e) { console.error(e); toast('오류: ' + e.message, 'bad'); } };
   $('#openVerifyBtn').onclick = openVerifyWindow;
@@ -589,11 +591,7 @@ ${duty}
       const b = el('button', 'btn btn-ghost btn-block', '<svg viewBox="0 0 24 24" fill="none"><path d="M12 3v12m0 0l-4-4m4 4l4-4M5 21h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg> 검증결과 엑셀');
       b.id = 'verifyExcel'; b.style.marginTop = '8px'; b.onclick = exportVerify; $('#verifyActions').appendChild(b);
     }
-    // 최종저장: 검증 완료 & 불일치 0
-    if (verifyResult && verifyResult.summary.bad === 0 && !$('#saveBtn')) {
-      const b = el('button', 'btn btn-save btn-block', '<svg viewBox="0 0 24 24" fill="none"><path d="M5 3h11l3 3v13a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M8 3v5h7M8 21v-6h8v6" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg> 최종 저장 (폴더 보관용)');
-      b.id = 'saveBtn'; b.style.marginTop = '10px'; b.onclick = saveArchive; $('#verifyActions').appendChild(b);
-    }
+    // (예전 '최종 저장(JSON)' 버튼은 storage 자동 저장으로 대체)
   }
 
   function saveArchive() {
@@ -615,10 +613,11 @@ ${duty}
 
   /* ================= 새 창 (검색기) ================= */
   const WIN_CSS = `
-  *{box-sizing:border-box}body{margin:0;font-family:-apple-system,"Segoe UI","Apple SD Gothic Neo","Noto Sans KR",sans-serif;background:var(--bg);color:var(--tx);font-size:12.5px}
-  :root{--bg:#eef1f7;--su:#fff;--su2:#f5f8fd;--bd:#e2e8f2;--tx:#1c2436;--tx2:#5a6579;--tx3:#8a94a8;--br:#4f6bff;--ok:#12b76a;--bad:#f04438;--warn:#f79009;--info:#2e90fa;--oks:#e5f7ee;--bads:#fdeceb;--warns:#fdf1df}
-  [data-theme=dark]{--bg:#0c0f17;--su:#161b28;--su2:#1b2130;--bd:#252c3c;--tx:#eef2fb;--tx2:#a4afc4;--tx3:#6f7a91;--br:#6d84ff;--ok:#3ddc90;--bad:#ff6b60;--warn:#ffb454;--info:#5aa9ff;--oks:#123123;--bads:#331715;--warns:#33260f}
-  .top{background:var(--su);border-bottom:1px solid var(--bd);padding:13px 22px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+  *{box-sizing:border-box}body{margin:0;font-family:"Pretendard","Malgun Gothic","Apple SD Gothic Neo",-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--tx);font-size:12.5px;-webkit-font-smoothing:antialiased}
+  :root{--bg:#eef2ef;--su:#fff;--su2:#f6f8f7;--bd:#dde4e0;--tx:#1b2520;--tx2:#4a5951;--tx3:#83908a;--br:#1d5e3c;--ok:#1f8a55;--bad:#c8402f;--warn:#b97b0c;--info:#2f6fb3;--oks:#e2f3ea;--bads:#fbe8e4;--warns:#fbf0d6}
+  [data-theme=dark]{--bg:#101412;--su:#181e1b;--su2:#1e2522;--bd:#2c3531;--tx:#e3eae6;--tx2:#a9b6af;--tx3:#748079;--br:#4fb37f;--ok:#4fb37f;--bad:#e46a57;--warn:#e0a63a;--info:#6ea6e6;--oks:#18301f;--bads:#3a1f1a;--warns:#352a14}
+  ::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--tx3) 45%,transparent);border-radius:10px;border:2px solid var(--bg)}
+  .top{background:var(--su);border-bottom:1px solid var(--bd);padding:10px 16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;position:sticky;top:0;z-index:5}
   .top h1{font-size:16px;margin:0;font-weight:800}.top .m{color:var(--tx3);font-size:12px;font-weight:600}
   .top .sp{flex:1}.top .cnt{font-size:12px;color:var(--tx2);font-weight:700}
   .search2 input{width:220px;font-family:inherit;font-size:12.5px;padding:8px 12px;border:1px solid var(--bd);border-radius:9px;background:var(--su2);color:var(--tx)}
@@ -626,11 +625,11 @@ ${duty}
   .top button:hover{border-color:var(--br);color:var(--br)}
   .top button.btn-saveverify{background:var(--ok);border-color:var(--ok);color:#fff}
   .top button.btn-saveverify:hover{opacity:.9;color:#fff;border-color:var(--ok)}
-  .wrap{padding:16px 22px 70px}
+  .wrap{padding:14px 16px 40px}
   .chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:13px}
   .chip{border:1px solid var(--bd);background:var(--su);color:var(--tx2);font-weight:750;font-size:12px;padding:7px 14px;border-radius:20px;cursor:pointer;font-family:inherit;display:flex;gap:7px;align-items:center;transition:all .15s}
   .chip:hover{border-color:var(--br)}
-  .chip.on{background:var(--br);color:#fff;border-color:var(--br)}
+  .chip.on{background:var(--br);color:#fff;border-color:var(--br);box-shadow:0 2px 6px color-mix(in srgb,var(--br) 35%,transparent)}
   .chip .c-n{font-weight:850;opacity:.9}
   .sum{display:flex;gap:12px;margin-bottom:13px;flex-wrap:wrap}
   .sc{background:var(--su);border:1px solid var(--bd);border-radius:10px;padding:9px 15px}
@@ -1000,8 +999,7 @@ ${duty}
 
   function openSearchWin(title, meta, columns, rows, chips, sumHTML, ym, opts) {
     opts = opts || {};
-    const w = window.open('', '_blank');
-    if (!w) { toast('팝업이 차단되었습니다. 팝업 허용 후 다시 시도하세요.', 'bad'); return; }
+    const w = PVWin.open(title, { meta, key: opts.saveVerify ? '검증결과' : '급여명세' });   // 프로그램 안 창
     const head = '<tr>' + columns.map(c => `<th class="${c.align === 'l' ? 'l' : ''}" data-key="${c.key}">${esc(c.label)}<span class="ar"></span></th>`).join('') + '</tr>';
     const chipHTML = chips.map(ch => `<button class="chip${ch.k === 'all' ? ' on' : ''}" data-k="${ch.k}" id="chip-${ch.k}">${esc(ch.label)} <span class="c-n"></span></button>`).join('');
     const hasDetail = rows.some(r => r.detail);
@@ -1112,7 +1110,7 @@ ${duty}
 
   function openPayrollWindow() {
     const res = payrollResult; if (!res) { toast('먼저 급여계산을 실행하세요', 'bad'); return; }
-    if (res.blocked) { const w = window.open('', '_blank'); if (w) { w.document.write(`<!DOCTYPE html><html data-theme="${curTheme()}"><head><meta charset="utf-8"><style>${WIN_CSS}</style></head><body><div class="top"><h1>급여계산 차단</h1></div><div class="wrap"><div class="tbl"><table><thead><tr><th class="l">사번</th><th class="l">사유</th><th class="l">필요 연봉일자</th></tr></thead><tbody>${res.block.map(b => `<tr class="rbad"><td class="l">${esc(b.사번)}</td><td class="l">${esc(b.reason)}</td><td class="l">${esc(b.일자)}</td></tr>`).join('')}</tbody></table></div></div></body></html>`); w.document.close(); } return; }
+    if (res.blocked) { const w = PVWin.open('급여계산 차단', { key: '급여계산 차단' }); if (w) { w.document.write(`<!DOCTYPE html><html data-theme="${curTheme()}"><head><meta charset="utf-8"><style>${WIN_CSS}</style></head><body><div class="top"><h1>급여계산 차단</h1></div><div class="wrap"><div class="tbl"><table><thead><tr><th class="l">사번</th><th class="l">사유</th><th class="l">필요 연봉일자</th></tr></thead><tbody>${res.block.map(b => `<tr class="rbad"><td class="l">${esc(b.사번)}</td><td class="l">${esc(b.reason)}</td><td class="l">${esc(b.일자)}</td></tr>`).join('')}</tbody></table></div></div></body></html>`); w.document.close(); } return; }
     const items = usedItemCols(res.rows);
     if (!items.includes('감액')) items.push('감액'); // 감액 컬럼 항상 표시
     const ym = `${res.target.y}-${String(res.target.m).padStart(2, '0')}`;
@@ -1158,7 +1156,7 @@ ${duty}
     const alr = [['구분', '제목', '내용']], lv = { block: '차단', warn: '점검', info: '내역', ok: '정상', bad: '불일치' };
     res.alerts.forEach(a => alr.push([lv[a.level] || a.level, a.title, a.desc || '']));
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(alr), '점검·특이');
-    XLSX.writeFile(wb, `급여명세_${ym}.xlsx`); toast('급여명세 엑셀 저장', 'ok');
+    PVSave.workbook(wb, `급여명세_${ym}.xlsx`);
   }
   function exportVerify() {
     const res = verifyResult; if (!res) return;
@@ -1170,10 +1168,9 @@ ${duty}
     res.rows.filter(r => r.status === 'bad').forEach(r => (r.diffs || []).forEach(d => det.push([r.사번, r.성명, d.col, d.ours, d.led, d.diff])));
     if (det.length === 1) det.push(['—', '불일치 없음', '', '', '', '']);
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(det), '불일치상세');
-    XLSX.writeFile(wb, `급여검증_${ym}.xlsx`); toast('검증결과 엑셀 저장', 'ok');
+    PVSave.workbook(wb, `급여검증_${ym}.xlsx`);
   }
 
-  renderFolder();
 
   /* ================= 탭 전환 ================= */
   $$('.tab').forEach(t => t.onclick = () => {
@@ -1403,7 +1400,7 @@ ${duty}
       count++;
     });
     if (!count) { toast('내보낼 슬롯이 없습니다 (계산 완료된 슬롯 필요)', 'bad'); return; }
-    XLSX.writeFile(wb, `퇴직급여_통합_${count}명.xlsx`);
+    PVSave.workbook(wb, `퇴직급여_통합_${count}명.xlsx`);
     toast(`엑셀 내보냄 · ${count}개 시트`, 'ok');
   }
 
@@ -1828,11 +1825,35 @@ ${duty}
   </div>
 </div>
 </body></html>`;
-    const w = window.open('', '_blank');
-    if (!w) { toast('팝업이 차단됐습니다. 팝업 허용 후 다시 시도하세요', 'bad'); return; }
+    const w = PVWin.open('DC 전환 리포트', { key: 'DC 전환 리포트' });   // 프로그램 안 창 · 인쇄 대화상자 자동
     w.document.open(); w.document.write(html); w.document.close();
-    toast('리포트 창을 열었습니다 · 인쇄에서 PDF 저장', 'ok');
+    toast('리포트 창 열림 · 인쇄에서 PDF로 저장', 'ok');
   }
   { const b = $('#dc-run'); if (b) b.onclick = () => { try { runDCsim(); } catch (e) { console.error(e); toast('시뮬 오류: ' + e.message, 'bad'); } }; }
   renderDcSal(); renderDcExcl();
+
+  /* ---------- 화면 틀(shell.js)과 잇는 창구 — 계산 로직은 건드리지 않음 ---------- */
+  const hasPn = s => !!(s && (s.사번 || s.성명 || s.입사 || s.퇴직 || (s.sal && s.sal.length)));
+  window.PVApp = {
+    store, target, refresh, toast, updatePayday,
+    applyLoaded, applyMonthState, resetResultUI,
+    runCalc, runVerify, openPayrollWindow, openVerifyWindow, exportPayroll, exportVerify,
+    refreshVerifyTiles, renderVerifySummary, openConfigModal, setTheme, curTheme,
+    payroll: () => payrollResult, verify: () => verifyResult,
+    // 그 달 수기입력·처리 상태 (자동 저장용 — 화면에서 바뀌면 shell 이 알아서 저장)
+    monthState: () => ({
+      carry: [...store.carry.entries()], discipline: store.discipline,
+      unpaidVac: [...store.overrides.unpaidVac.entries()], maternity: [...store.overrides.maternity.entries()],
+      sogeupAbsorb: [...store.sogeupAbsorb.entries()], uploads: store.uploadsMeta || {},
+    }),
+    // 퇴직자 슬롯 1~10 (지금 고른 슬롯은 화면 값으로)
+    pensionSlots: () => { const a = pf.slots.slice(); const cur = gatherPension(); a[pf.active] = hasPn(cur) ? cur : (hasPn(a[pf.active]) ? a[pf.active] : null); return a.map(s => (hasPn(s) ? s : null)); },
+    loadPensionSlots: arr => {
+      pf.slots = new Array(10).fill(null).map((_, i) => (arr && hasPn(arr[i]) ? arr[i] : null)); pf.active = 0;
+      applyPension(pf.slots[0]); const s = pf.slots[0];
+      if (s && s.입사 && s.퇴직 && s.sal && s.sal.length) { try { runPensionCalc(true); } catch (e) { clearPnResult(); } } else clearPnResult();
+      renderSlots();
+    },
+    populatePensionRetirees,
+  };
 })(window.PV);

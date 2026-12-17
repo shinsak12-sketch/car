@@ -13,7 +13,7 @@
    ▣ 주의: 항목 이름( : 앞의 글자)과 기호( { } , : )는 건드리지 마세요.
      숫자·날짜·글자값만 바꾸면 됩니다.
    ============================================================ */
-window.PV_BUILD = window.PV_BUILD || {}; window.PV_BUILD['config'] = '2026-12-17.2';   // ★ 버전 — 파일 섞임 감지용(배포 시 일괄 갱신)
+window.PV_BUILD = window.PV_BUILD || {}; window.PV_BUILD['config'] = '2.0.0';   // ★ 버전 — 파일 섞임 감지용(배포 시 일괄 갱신)
 window.PV = window.PV || {};
 (function (PV) {
   'use strict';
