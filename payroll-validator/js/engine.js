@@ -577,13 +577,38 @@ window.PV = window.PV || {};
   // 전월 대장 기반 소급: (전월을 지금 전체데이터로 재계산한 정답) − (전월 대장 실지급). 정규항목만, 정수 차액.
   //  전월 처리내역(resolution)이 정상처리/오류확인이면 소급 0(그 달을 담당자가 인정/오류처리). 후단이면 후단으로 재계산.
   //  반환: { carry:{item:diff}, correct:{item}, paid:{item}, sum } (UI 표기용 근거 포함)
+  //  ★ 전월이 0원 지급(무급 등)이면 그 달엔 공제·소급을 걸 수 없었으므로, 그 전달 차액도 이월돼 이번달에 함께 정산.
+  //    (예: 김기홍 — 10/26 휴직(10월 지급일 이후, 10월 전액지급) → 11월 전체 무급(0원) → 11/28 복직(지급일 이후)
+  //     12월 소급 = 11월 복직분(+) + 11월에 못 건 10월 공제(−)). 지급이 있었던 달을 만나면 거기서 멈춤.
   function prevLedgerCarry(ctx, sabun) {
     const res = ctx.resolutions && ctx.resolutions.get(sabun);
     if (res && (res.review === 'normal' || res.review === 'error')) return { carry: {}, sum: 0, skipped: res.review };
-    const paid = ctx.prevLedgerBase.get(sabun) || {};
-    // ★ 전월에 '지급일 이후 이연'이 실제로 있었는지 확인(전월 as-paid ≠ actual). 없으면 소급 0.
+    const ymOf = (yy, mm) => `${yy}-${String(mm).padStart(2, '0')}`;
+    const first = monthLedgerDiff(ctx, sabun, ctx.prevY, ctx.prevM, ctx.prevLedgerBase.get(sabun) || {}, res);
+    const carry = Object.assign({}, first.carry); let sum = first.sum;
+    const chain = [{ ym: ymOf(ctx.prevY, ctx.prevM), sum: first.sum, carry: first.carry, paidSum: first.paidSum }];
+    let cur = { y: ctx.prevY, m: ctx.prevM }, zeroPaid = !first.retired && first.paidSum === 0;
+    for (let i = 0; i < 11 && zeroPaid; i++) {
+      cur = prevMonth(cur.y, cur.m);
+      const ym = ymOf(cur.y, cur.m), lm = ctx.ledgerByYM && ctx.ledgerByYM.get(ym);
+      const d = monthLedgerDiff(ctx, sabun, cur.y, cur.m, lm ? (lm.get(sabun) || {}) : null, null);
+      if (d.retired) break;
+      SOGEUP_ITEMS.forEach(k => { if (d.carry[k]) carry[k] = (carry[k] || 0) + d.carry[k]; });
+      sum += d.sum;
+      chain.push({ ym, sum: d.sum, carry: d.carry, paidSum: d.paidSum, noLedger: !lm });
+      zeroPaid = d.paidSum === 0;
+    }
+    SOGEUP_ITEMS.forEach(k => { if (!carry[k]) delete carry[k]; });
+    return { carry, correct: first.correct, paid: first.paid, sum, absorb: first.absorb, chain: chain.filter(c => c.sum) };
+  }
+
+  // 한 달치 (재계산 정답 − 대장 실지급) 차액. paid=그 달 대장(사번 항목맵) / null=그 달 대장 없음 → 지급일기준 계산값을 실지급으로 간주.
+  function monthLedgerDiff(ctx, sabun, Y, M, paid, res) {
+    // ★ 그 달에 '지급일 이후 이연'이 실제로 있었는지 확인(as-paid ≠ actual). 없으면 소급 0.
     //   (전월 대장에 전전월 소급이 섞여 있어도, 전월 자체 이연이 없으면 비교하지 않음 → 유령 소급 방지. 예: 채경운 2월)
-    const paidCut = computeBase(ctx, sabun, ctx.prevY, ctx.prevM, 'pay', [], null);
+    const paidCut = computeBase(ctx, sabun, Y, M, 'pay', [], null);
+    if (paidCut.retired) return { carry: {}, sum: 0, paidSum: 0, retired: true };
+    if (!paid) { paid = {}; SOGEUP_ITEMS.forEach(k => { paid[k] = Math.round((paidCut.pay && paidCut.pay[k]) || 0); }); }
     const paidSum = SOGEUP_ITEMS.reduce((a, k) => a + (Math.round(paid[k] || 0)), 0);
     // 전월이 지급된 달(양수)이면 30일모델(상향 차액), 미지급(0)이면 실일수(전액·근로자 유리) 기준.
     const calMode = paidSum > 0 ? false : true;
@@ -591,22 +616,22 @@ window.PV = window.PV || {};
     //  (전월에 후단처리했으면 후단으로 재계산해야 유령 소급이 안 생김. 예: 한지혜 전월 30−후단)
     const ledMatch = a => SOGEUP_ITEMS.every(k => Math.round(a.pay[k] || 0) === Math.round(paid[k] || 0));
     // 담당자 수기 선택(앞/뒤) 최우선 → 전월 처리방식 → 자동감지
-    const manual = ctx.sogeupAbsorb && ctx.sogeupAbsorb.get(sabun);
+    const manual = (Y === ctx.prevY && M === ctx.prevM) ? (ctx.sogeupAbsorb && ctx.sogeupAbsorb.get(sabun)) : null;   // 수기 앞/뒤 선택은 전월분에만
     let absorb = (manual === 'front' || manual === 'rear') ? manual
       : (res && res.processedMode === 'rear') ? 'rear' : (res && res.processedMode) ? 'front' : null;
     let correct;
     if (absorb) {
-      correct = computeBase(ctx, sabun, ctx.prevY, ctx.prevM, 'actual', [], null, null, calMode, absorb);
+      correct = computeBase(ctx, sabun, Y, M, 'actual', [], null, null, calMode, absorb);
     } else {
-      const cf = computeBase(ctx, sabun, ctx.prevY, ctx.prevM, 'actual', [], null, null, calMode, 'front');
+      const cf = computeBase(ctx, sabun, Y, M, 'actual', [], null, null, calMode, 'front');
       if (paidSum > 0) {
-        const cr = computeBase(ctx, sabun, ctx.prevY, ctx.prevM, 'actual', [], null, null, calMode, 'rear');
+        const cr = computeBase(ctx, sabun, Y, M, 'actual', [], null, null, calMode, 'rear');
         if (ledMatch(cr) && !ledMatch(cf)) { correct = cr; absorb = 'rear'; } else { correct = cf; absorb = 'front'; }
       } else { correct = cf; absorb = 'front'; }
     }
-    if (correct.retired || paidCut.retired) return { carry: {}, sum: 0 };
+    if (correct.retired) return { carry: {}, sum: 0, paidSum, retired: true };
     const deferred = SOGEUP_ITEMS.some(k => Math.round(correct.pay[k] || 0) !== Math.round((paidCut.pay && paidCut.pay[k]) || 0));
-    if (!deferred) return { carry: {}, sum: 0 }; // 전월 자체 이연 없음 → 소급 없음
+    if (!deferred) return { carry: {}, sum: 0, paidSum }; // 그 달 자체 이연 없음 → 소급 없음
     const carry = {}, cor = {}, pd = {}; let sum = 0;
     SOGEUP_ITEMS.forEach(k => {
       const cr = correct.real[k] || 0, pr = (paidCut.real && paidCut.real[k]) || 0, led = Math.round(paid[k] || 0);
@@ -615,7 +640,7 @@ window.PV = window.PV || {};
       const d = (ceilU(pr) === led) ? ceilU(cr - pr) : (ceilU(cr) - led);
       cor[k] = ceilU(cr); pd[k] = led; if (d) { carry[k] = d; sum += d; }
     });
-    return { carry, correct: cor, paid: pd, sum, absorb };
+    return { carry, correct: cor, paid: pd, sum, absorb, paidSum };
   }
 
   // ---------- 한 사람 종합 ----------
@@ -715,6 +740,12 @@ window.PV = window.PV || {};
       prevRows.forEach(r => { const o = {}; SOGEUP_ITEMS.forEach(k => o[k] = Math.round((r.pay && r.pay[k]) || 0)); pmap.set(r.사번, o); });
       ctx.prevLedgerBase = pmap; ctx.prevY = pm.y; ctx.prevM = pm.m;
       ctx.resolutions = store.resolutions instanceof Map ? store.resolutions : new Map(Object.entries(store.resolutions || {}));
+      // 누적 대장 전체를 월별로 색인 — 전월이 무급(0원)이라 못 건 전전월 이전 차액을 거슬러 찾을 때 사용
+      ctx.ledgerByYM = new Map();
+      (store.ledger || []).filter(r => (r.지급유형 || '').trim() === '급여' && normYM(r.귀속년월)).forEach(r => {
+        const ym = normYM(r.귀속년월); if (!ctx.ledgerByYM.has(ym)) ctx.ledgerByYM.set(ym, new Map());
+        const o = {}; SOGEUP_ITEMS.forEach(k => o[k] = Math.round((r.pay && r.pay[k]) || 0)); ctx.ledgerByYM.get(ym).set(r.사번, o);
+      });
     }
     const prevPayday = ctx.prevLedgerBase ? payday(pm.y, pm.m, ctx.holidays) : null;
     const block = [];
@@ -761,8 +792,18 @@ window.PV = window.PV || {};
           const rIg = computePerson(ctx, id, y, m, 'pay', true); // 소급 제외(전월 이월 무시)
           if (!rIg.retired) { ignorePay = rIg.pay; ignoreTotal = Math.round(Object.values(rIg.pay).reduce((a, b) => a + b, 0)); ignoreNotes = rIg.notes || []; }
           // 전월 지급일 이후 발생한 변동 발령(급여영향) — 좌측 강조용
-          prevChangeOrders = (ctx.ordersBy.get(id) || []).filter(o => o.발령시작일 && normYM(o.발령시작일) === prevYM && cmp(o.발령시작일, prevPayday) >= 0 && /복직|휴직|단축|퇴직/.test(o.발령구분 || '')).map(o => ({ 구분: o.발령구분, 시작일: o.발령시작일 }));
-          if (hasSogeup) notes.push(`전월(${prevYM}) 지급일 이후 변동 → 소급 ${sog.sum >= 0 ? '+' : ''}${sog.sum.toLocaleString()} (누락 확인)`);
+          // 소급에 포함된 달들(전월 + 전월이 0원이라 이월된 그 이전 달)의 지급일 이후 변동 발령
+          const sogYMs = new Set([prevYM, ...((sog && sog.chain) || []).map(c => c.ym)]);
+          prevChangeOrders = (ctx.ordersBy.get(id) || []).filter(o => {
+            if (!o.발령시작일 || !/복직|휴직|단축|퇴직/.test(o.발령구분 || '')) return false;
+            const oym = normYM(o.발령시작일); if (!sogYMs.has(oym)) return false;
+            const [oy, om] = oym.split('-').map(Number);
+            return cmp(o.발령시작일, payday(oy, om, ctx.holidays)) >= 0;
+          }).map(o => ({ 구분: o.발령구분, 시작일: o.발령시작일 }));
+          const fmt = v => (v >= 0 ? '+' : '') + v.toLocaleString();
+          const older = ((sog && sog.chain) || []).filter(c => c.ym !== prevYM);
+          if (hasSogeup && !older.length) notes.push(`전월(${prevYM}) 지급일 이후 변동 → 소급 ${fmt(sog.sum)} (누락 확인)`);
+          else if (hasSogeup) notes.push(`소급 ${fmt(sog.sum)} = ` + sog.chain.map(c => `${c.ym} ${fmt(c.sum)}${c.noLedger ? '(대장없음·추정)' : ''}`).join(' · ') + ` — ${older.map(c => c.ym).join('·')}분은 다음 달이 0원 지급이라 못 건 차액 이월 (누락 확인)`);
         }
         rows.push({
           사번: id, 성명: (roster && roster.성명) || sal.성명 || '', 소속: (roster && roster.소속) || sal.소속 || '',

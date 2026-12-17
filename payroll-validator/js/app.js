@@ -922,7 +922,10 @@ ${duty}
         const sogeupH = d.hasSogeup && d.sogeup ? ('<div class="dsogeup"><div class="sg-left">'
           + '<div class="sg-h">⚠ 전월 지급일 이후 변동 — 당월 소급 처리 대상 (담당자 누락 확인)</div>'
           + ((d.prevChangeOrders || []).map(o => '<div class="sg-ord">📋 ' + (o.시작일 || '') + ' <b><u>' + (o.구분 || '') + '</u></b></div>').join('') || '<div class="sg-ord" style="color:var(--tx3)">연봉·기타 변동</div>')
-          + '<div class="sg-deriv">전월 재계산(정답) vs 전월 대장(실지급) 차액 = <b style="color:' + (d.sogeup.sum >= 0 ? 'var(--bad)' : 'var(--info)') + '">' + (d.sogeup.sum >= 0 ? '+' : '') + nf(d.sogeup.sum) + '</b> → 당월 소급 반영</div>'
+          + '<div class="sg-deriv">' + ((d.sogeup.chain || []).length > 1
+            ? '재계산(정답) vs 대장(실지급) 차액 — ' + d.sogeup.chain.map(c => c.ym + ' <b>' + (c.sum >= 0 ? '+' : '') + nf(c.sum) + '</b>' + (c.noLedger ? '(대장없음·추정)' : '')).join(' · ') + ' (0원 지급달에 못 건 차액 이월)<br>합계 = '
+            : '전월 재계산(정답) vs 전월 대장(실지급) 차액 = ')
+          + '<b style="color:' + (d.sogeup.sum >= 0 ? 'var(--bad)' : 'var(--info)') + '">' + (d.sogeup.sum >= 0 ? '+' : '') + nf(d.sogeup.sum) + '</b> → 당월 소급 반영</div>'
           + '</div><div class="sg-right">'
           + (view === 'ignore'
             ? '<span class="rc-done">✔ 전월 이월(소급) 무시됨 — ' + nf(d.ignore ? d.ignore.total : d.ourTotal) + (d.ignore && d.ignore.status === 'ok' ? ' · 대장 일치' : '') + '</span>' + (R.resolved && R.processedMode === 'ignore' ? '' : '<button class="rc-btn" data-a="apply">이 값으로 처리</button>') + '<button class="rc-btn ghost" data-a="revert">되돌리기</button>'
